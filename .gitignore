@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.pyz
+*.log
+*.bak
+*.tmp
+.env
+.venv/
+.coverage
+.pytest_cache/
+.codegraph/
+.ruff_cache/
+node_modules/

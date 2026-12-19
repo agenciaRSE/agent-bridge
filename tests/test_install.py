@@ -1,0 +1,220 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+
+from install import Installer, Conflict, CLIENTS
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="Puente perfil ñ ")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.local = self.home / "Local"
+        self.base = self.local / "Puente"
+        self.codex = self.home / ".codex/config.toml"
+        self.settings = self.home / ".claude/settings.json"
+        self.cc = self.home / ".claude.json"
+        self.claude = self.home / ".claude/CLAUDE.md"
+        self.original = b'# preserved\nmodel="xyz"\n[hooks.state]\n[mcp_servers.other]\ncommand = "abc"\n'
+        self.write(self.codex,self.original)
+        self.write(self.cc,b'{"unrelated":5,"mcpServers":{"other":{"command":"abc"}}}')
+        self.write(self.settings,b'{"language":"es","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"old"}]}]}}')
+        self.write(self.claude,b"# Rules\nKeep these.\n")
+        self.write(self.home/".codex/AGENTS.md",b"generated - read only")
+        self.calls = []
+
+    def write(self,path,raw):
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(raw)
+
+    def cli(self,remove,config):
+        self.calls.append(remove)
+        data = json.loads(self.cc.read_bytes())
+        if remove:
+            del data["mcpServers"]["puente"]
+        else:
+            data["mcpServers"]["puente"] = config
+        self.write(self.cc,json.dumps(data).encode())
+
+    def setup(self):
+        return Installer(self.home,self.local,claude_cli=self.cli,windows=True)
+
+    def plan(self,remove=False):
+        return self.setup().plan(CLIENTS,hooks=True,rules=True,remove=remove)
+
+    def test_planning_is_side_effect_free_and_install_repeatable(self):
+        plan = self.plan()
+        self.assertFalse(self.base.exists())
+        self.assertFalse(self.calls)
+        plan.apply()
+        self.assertTrue(plan.backup.is_dir())
+        self.assertEqual(self.calls,[False])
+        files = {p:p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+        self.plan().apply()
+        self.assertEqual(files,{p:p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
+        self.assertEqual(self.calls,[False])
+        self.assertEqual((self.home/".codex/AGENTS.md").read_bytes(),b"generated - read only")
+        self.assertIn("Keep these.",self.claude.read_text("utf-8"))
+        self.assertIn("puente_connect",self.claude.read_text("utf-8"))
+        self.assertTrue((self.home/".agents/AGENTS.md").exists())
+        self.assertFalse((self.home/".config/opencode/AGENTS.md").exists())
+        self.assertEqual(json.loads(self.cc.read_bytes())["unrelated"],5)
+        self.assertTrue(self.codex.read_bytes().startswith(self.original))
+        config = tomllib.loads(self.codex.read_text("utf-8"))
+        self.assertEqual(config["mcp_servers"]["other"]["command"],"abc")
+        self.assertIn("puente",config["mcp_servers"])
+        self.assertEqual(config["hooks"]["state"],{})
+        old = json.loads(self.settings.read_bytes())
+        self.assertEqual(old["language"],"es")
+        self.assertEqual(old["hooks"]["SessionStart"][0]["hooks"][0]["command"],"old")
+        self.assertIn("PostToolUse",old["hooks"])
+
+    def test_every_configuration_points_to_same_archive_and_state(self):
+        self.plan().apply()
+        paths = [self.cc,self.home/".kimi/mcp.json",self.home/".kimi-code/mcp.json",
+                 self.home/".deepseek/mcp.json",self.local/"warp/Warp/config/cli/.mcp.json",
+                 self.home/".warp/.mcp.json"]
+        for p in paths:
+            config = json.loads(p.read_bytes())["mcpServers"]["puente"]
+            self.assertTrue(Path(config["command"]).is_file())
+            self.assertIn("-I",config["args"])
+            self.assertEqual(Path(config["env"]["PUENTE_HOME"]),self.base/"state")
+            self.assertTrue(Path(config["args"][3]).is_file())
+        op = json.loads((self.home/".config/opencode/opencode.json").read_bytes())
+        client = op["mcp"]["servers"]["puente"]
+        self.assertEqual(client["type"],"local")
+        self.assertTrue(Path(client["command"][4]).is_file())
+        self.assertTrue((self.base/"app/deepseek-harness.yaml").is_file())
+        self.assertTrue((self.home/".local/bin/puente.cmd").is_file())
+        self.assertTrue((self.home/".local/bin/puente").is_file())
+        binary = self.base/"app/puente.pyz"
+        env = dict(os.environ)
+        env.pop("PUENTE_HOME",None)
+        self.write(self.home/"sqlite3.py", b'raise RuntimeError("untrusted project")\n')
+        proc = subprocess.run([sys.executable,"-I",str(binary),"join","--json"],env=env,cwd=self.home,
+                              encoding="utf-8",capture_output=True,timeout=10)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertIn("id",json.loads(proc.stdout))
+        self.assertTrue((self.base/"state/mail.sqlite3").is_file())
+
+    def test_uninstall_preserves_other_changes_and_messages(self):
+        self.plan().apply()
+        self.write(self.base/"state/sentinel",b"mail")
+        self.write(self.codex,self.codex.read_bytes()+b'\n[projects.zz]\ntrust_level="untrusted"\n')
+        config = json.loads(self.settings.read_bytes())
+        config["model"]="revised"
+        self.write(self.settings,json.dumps(config).encode())
+        self.plan(remove=True).apply()
+        self.assertEqual(self.calls,[False,True])
+        self.assertNotIn("puente",self.codex.read_text("utf-8"))
+        self.assertIn("projects.zz",self.codex.read_text("utf-8"))
+        self.assertNotIn("puente_connect",self.claude.read_text("utf-8"))
+        self.assertEqual(json.loads(self.settings.read_bytes())["model"],"revised")
+        self.assertEqual((self.base/"state/sentinel").read_bytes(),b"mail")
+        self.assertFalse((self.home/".local/bin/puente.cmd").exists())
+        self.assertNotIn("puente",json.loads(self.cc.read_bytes())["mcpServers"])
+        self.plan(remove=True).apply()
+        self.assertEqual(self.calls,[False,True])
+
+    def test_conflicts_abort_before_writing(self):
+        self.write(self.home/".kimi/mcp.json",b'{"mcpServers":{"puente":{"command":"foreign"}}}')
+        with self.assertRaises(Conflict):
+            self.plan().apply()
+        self.assertEqual(self.codex.read_bytes(),self.original)
+        self.assertFalse(self.base.exists())
+        self.assertFalse(self.calls)
+
+    def test_concurrent_edits_preserved(self):
+        plan = self.plan()
+        self.write(self.settings,b'{"concurrent":true}')
+        with self.assertRaises(Conflict):
+            plan.apply()
+        self.assertEqual(self.settings.read_bytes(),b'{"concurrent":true}')
+        self.assertEqual(self.codex.read_bytes(),self.original)
+        self.assertFalse(self.calls)
+
+    def test_unowned_launcher_protected_and_toml_parse_required(self):
+        self.write(self.home/".local/bin/puente.cmd",b"existing")
+        with self.assertRaises(Conflict):
+            self.plan().apply()
+        self.assertEqual(self.codex.read_bytes(),self.original)
+        self.write(self.codex,b"[broken")
+        with self.assertRaises(Conflict):
+            self.plan().apply()
+
+    def test_failure_during_registration_rolls_back(self):
+        setup = self.setup()
+        def fail(*args):
+            raise Conflict("cli failure")
+        setup.claude_cli=fail
+        with self.assertRaises(Conflict):
+            setup.plan(CLIENTS,hooks=True,rules=True).apply()
+        self.assertEqual(self.codex.read_bytes(),self.original)
+        self.assertEqual(self.claude.read_bytes(),b"# Rules\nKeep these.\n")
+        self.assertFalse((self.base/"app/puente.pyz").exists())
+
+    def test_doctor_checks_config_without_creating_presence_or_exposing_secrets(self):
+        self.plan().apply()
+        archive = self.base/"app/puente.pyz"
+        def doctor():
+            env = dict(os.environ, HOME=str(self.home),USERPROFILE=str(self.home),LOCALAPPDATA=str(self.local))
+            env.pop("PUENTE_HOME",None)
+            result = subprocess.run([sys.executable,"-I",str(archive),"doctor","--json"],env=env,cwd=self.home,
+                                   encoding="utf-8",capture_output=True,timeout=10)
+            self.assertNotIn("sensitive-example",result.stdout+result.stderr)
+            return result.returncode,json.loads(result.stdout)
+        rc,status = doctor()
+        self.assertEqual(rc,0,status)
+        self.assertEqual(set(status["clients"]),set(CLIENTS))
+        self.assertTrue(all(status["clients"].values()))
+        self.assertTrue(status["self_test"])
+        self.assertFalse((self.base/"state/mail.sqlite3").exists())
+        self.write(self.home/".kimi/mcp.json",b'{"missing":"sensitive-example"}')
+        rc,status = doctor()
+        self.assertNotEqual(rc,0)
+        self.assertFalse(status["clients"]["kimi"])
+
+    def test_opencode_uses_the_thread_for_cli_and_count_only_notices(self):
+        import shutil
+        self.setup().plan(["opencode"],hooks=True).apply()
+        plugin = self.home/".config/opencode/plugins/puente.js"
+        self.assertTrue(plugin.exists())
+        if shutil.which("node"):
+            test = self.home/"fixture.mjs"
+            # Load the generated source as ESM independently of OpenCode's module loader.
+            test.write_text("""import {readFileSync} from "node:fs"
+const source = readFileSync(process.argv[2])
+const plugin = (await import("data:text/javascript;base64," + source.toString("base64"))).default
+const api = await plugin.server({directory:process.cwd()})
+const input = {sessionID:"my-test"}
+const shell = {env:{}}
+await api["shell.env"](input,shell)
+const output = {system:[]}
+await api["experimental.chat.system.transform"](input,output)
+console.log(JSON.stringify({env:shell.env,context:output.system}))
+""",encoding="utf-8")
+            env=dict(os.environ)
+            env.pop("PUENTE_HOME",None)
+            result = subprocess.run(["node",str(test),str(plugin)],cwd=self.home,env=env,encoding="utf-8",
+                                    capture_output=True,timeout=10)
+            self.assertEqual(result.returncode,0,result.stderr)
+            info = json.loads(result.stdout)
+            self.assertEqual(info["env"]["OPENCODE_SESSION_ID"],"my-test")
+            self.assertIn("handle privado",info["context"][0])
+            self.assertTrue((self.base/"state/mail.sqlite3").is_file())
+        self.plan(remove=True).apply()
+        self.assertFalse(plugin.exists())
+
+    def test_partial_install(self):
+        self.setup().plan(["codex"],hooks=False,rules=False).apply()
+        self.assertFalse((self.home/".codex/hooks.json").exists())
+        self.assertFalse((self.home/".kimi/mcp.json").exists())
+        self.assertEqual(self.calls,[])
+        self.assertIn("mcp_servers.puente",self.codex.read_text("utf-8"))
