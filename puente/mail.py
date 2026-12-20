@@ -136,12 +136,18 @@ class Mail:
         self.path = self.home / "mail.sqlite3"
         self.clock, self.timeout = clock, timeout
 
-    @contextmanager
-    def _transaction(self, *, write=True):
+    def _open(self):
         db = sqlite3.connect(self.path, isolation_level=None, timeout=self.timeout)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=NORMAL")
+        db.execute(f"PRAGMA busy_timeout={max(1, int(self.timeout * 1000))}")
+        return db
+
+    @contextmanager
+    def _transaction(self, *, write=True):
+        db = self._open()
         try:
-            db.execute("PRAGMA foreign_keys=ON")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             check(version in (0, 1), "Actualiza Puente para abrir este buzón.", "VERSION")
             if version == 0:
@@ -199,6 +205,18 @@ class Mail:
         identity = hashlib.sha256(string(native, "sesión", 512).encode()).hexdigest()
         if name is not None:
             name = label(name)
+        if event in ("PostToolUse", "UserPromptSubmit") and self.path.exists():
+            with self._transaction(write=False) as (db, now):
+                row = db.execute("SELECT * FROM sessions WHERE project=? AND client=? AND identity=?",
+                                 (project, client, identity)).fetchone()
+                if row and not row["closed"] and (name is None or row["name"] == name):
+                    counts = self._counts(db, row["id"], now)
+                    fresh = counts["latest"] > row["notified"]
+                    if event == "PostToolUse" and not fresh and now - row["seen"] < 60:
+                        return {}
+                    if event == "UserPromptSubmit" and not counts["pending"] and now - row["seen"] < 60:
+                        return {"id": row["id"], "handle": row["handle"], "client": client,
+                                "name": row["name"], "project": project, "pending": 0}
         with self._transaction() as (db, now):
             row = db.execute("SELECT * FROM sessions WHERE project=? AND client=? AND identity=?",
                              (project, client, identity)).fetchone()
@@ -309,27 +327,48 @@ class Mail:
         number(after, "after", 0)
         number(timeout, "timeout", 0, 300)
         check(type(history) is bool, "history debe ser booleano.")
-        end = time.monotonic() + timeout
-        touch = True
-        while True:
-            with self._transaction(write=touch) as (db, now):
-                me = self._me(db, now, handle, touch=touch)
-                rows = db.execute("""SELECT m.id,m.sender AS "from",s.name,m.created,m.body AS text,
-                        m.reply AS reply_to,d.confirmed FROM deliveries d
-                    JOIN messages m ON d.message=m.id JOIN sessions s ON s.id=m.sender
-                    WHERE d.recipient=? AND d.message>? AND (? OR d.confirmed IS NULL)
-                    AND m.created>? ORDER BY d.message LIMIT ?""",
-                    (me["id"], after, history, now-RETENTION, limit+1)).fetchall()
-                if rows or time.monotonic() >= end or (cancel and cancel.is_set()):
+        start = time.monotonic()
+        end = start + timeout
+        query = """SELECT m.id,m.sender AS "from",s.name,m.created,m.body AS text,
+                m.reply AS reply_to,d.confirmed FROM deliveries d
+            JOIN messages m ON d.message=m.id JOIN sessions s ON s.id=m.sender
+            WHERE d.recipient=? AND d.message>? AND (? OR d.confirmed IS NULL)
+            AND m.created>? ORDER BY d.message LIMIT ?"""
+        with self._transaction(write=True) as (db, now):
+            me = self._me(db, now, handle, touch=True)
+            uid = me["id"]
+            rows = db.execute(query, (uid, after, history, now-RETENTION, limit+1)).fetchall()
+            if rows or timeout == 0 or time.monotonic() >= end or (cancel and cancel.is_set()):
+                return {"messages": [dict(r) for r in rows[:limit]], "more": len(rows)>limit,
+                        "pending": self._counts(db, uid, now)["pending"],
+                        "untrusted": True}
+        db = self._open()
+        try:
+            while True:
+                elapsed = time.monotonic() - start
+                step = 0.025 if elapsed < 2 else (0.05 if elapsed < 10 else 0.1)
+                pause = min(step, max(0, end - time.monotonic()))
+                if pause > 0:
+                    if cancel:
+                        cancel.wait(pause)
+                    else:
+                        time.sleep(pause)
+                db.execute("BEGIN")
+                try:
+                    now = int(self.clock())
+                    rows = db.execute(query, (uid, after, history, now-RETENTION, limit+1)).fetchall()
+                    done = bool(rows) or time.monotonic() >= end or (cancel and cancel.is_set())
+                    if done:
+                        pending = self._counts(db, uid, now)["pending"]
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+                if done:
                     return {"messages": [dict(r) for r in rows[:limit]], "more": len(rows)>limit,
-                            "pending": self._counts(db, me["id"], now)["pending"],
-                            "untrusted": True}
-            touch = False
-            pause = min(0.35, max(0,end-time.monotonic()))
-            if cancel:
-                cancel.wait(pause)
-            else:
-                time.sleep(pause)
+                            "pending": pending, "untrusted": True}
+        finally:
+            db.close()
 
     def ack(self, handle, ids):
         check(isinstance(ids, list) and 1 <= len(ids) <= 100, "Indica entre 1 y 100 mensajes.")

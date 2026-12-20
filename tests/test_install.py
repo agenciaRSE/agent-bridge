@@ -78,9 +78,9 @@ class InstallTest(unittest.TestCase):
 
     def test_every_configuration_points_to_same_archive_and_state(self):
         self.plan().apply()
-        paths = [self.cc,self.home/".kimi/mcp.json",self.home/".kimi-code/mcp.json",
-                 self.home/".deepseek/mcp.json",self.local/"warp/Warp/config/cli/.mcp.json",
-                 self.home/".warp/.mcp.json"]
+        paths = [self.cc,self.home/".gemini/config/mcp_config.json",self.home/".kimi/mcp.json",
+                 self.home/".kimi-code/mcp.json",self.home/".deepseek/mcp.json",
+                 self.local/"warp/Warp/config/cli/.mcp.json",self.home/".warp/.mcp.json"]
         for p in paths:
             config = json.loads(p.read_bytes())["mcpServers"]["puente"]
             self.assertTrue(Path(config["command"]).is_file())
@@ -296,3 +296,21 @@ console.log(JSON.stringify({env:shell.env,context:output.system}))
         self.assertFalse((self.home/".kimi/mcp.json").exists())
         self.assertEqual(self.calls,[])
         self.assertIn("mcp_servers.puente",self.codex.read_text("utf-8"))
+
+    def test_agy_install_handles_empty_mcp_config_and_hooks(self):
+        mcp_path = self.home/".gemini/config/mcp_config.json"
+        hooks_path = self.home/".gemini/config/hooks.json"
+        self.write(mcp_path,b"")
+        self.write(hooks_path,b'{"other":{"SessionStart":[{"type":"command","command":"echo hi"}]}}')
+        self.setup().plan(["agy"],hooks=True,rules=True).apply()
+        mcp_doc = json.loads(mcp_path.read_bytes())
+        self.assertEqual(mcp_doc["mcpServers"]["puente"]["args"][-2:],["--client","agy"])
+        hooks_doc = json.loads(hooks_path.read_bytes())
+        self.assertIn("other",hooks_doc)
+        self.assertEqual(set(hooks_doc["puente"]),{"SessionStart","PreInvocation","Stop"})
+        self.assertIn("hook --client agy",hooks_doc["puente"]["SessionStart"][0]["command"])
+        self.assertFalse(self.setup().plan(["agy"],hooks=True,rules=True).changes)
+        self.setup().plan(["agy"],remove=True).apply()
+        self.assertFalse(mcp_path.exists())
+        self.assertEqual(json.loads(hooks_path.read_bytes()),
+                         {"other":{"SessionStart":[{"type":"command","command":"echo hi"}]}})

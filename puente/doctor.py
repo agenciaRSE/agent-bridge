@@ -15,6 +15,7 @@ def client_files(home,local,windows):
     warp_cli = (local/"warp/Warp/config/cli/.mcp.json" if windows else
                 home/(".warp_cli/.mcp.json" if sys.platform=="darwin" else ".config/warp-terminal/cli/.mcp.json"))
     return {
+        "agy": home/".gemini/config/mcp_config.json",
         "claude": home/".claude.json",
         "codex": home/".codex/config.toml",
         "opencode": home/".config/opencode/opencode.json",

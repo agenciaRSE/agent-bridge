@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 from puente import __version__
 from puente.doctor import client_files
 
-CLIENTS = ("claude","codex","opencode","kimi","kimi-code","deepseek","deepseek-harness","warp","warp-cli")
+CLIENTS = ("agy","claude","codex","opencode","kimi","kimi-code","deepseek","deepseek-harness","warp","warp-cli")
 EVENTS = ("SessionStart","UserPromptSubmit","PostToolUse","SessionEnd")
 RULES = """## Coordinación local con Puente
 
@@ -75,7 +75,7 @@ def unique(pairs):
 
 
 def obj(raw,path):
-    if raw is None:
+    if raw is None or not raw.strip():
         return {}
     try:
         data = json.loads(raw,object_pairs_hook=unique)
@@ -266,6 +266,24 @@ class Installer:
                 doc.pop("hooks")
             plan.change(path,raw,as_json(doc) if doc else None)
 
+    def _agy_hooks(self,plan,path,remove):
+        raw = read(path)
+        doc = obj(raw,path)
+        command = self._hook("agy")
+        handler = [{"type":"command","command":command,"timeout":4}]
+        spec = {"SessionStart":handler,"PreInvocation":handler,"Stop":handler}
+        existing = doc.get("puente")
+        owned = (isinstance(existing,dict) and existing and
+                 all(v == handler for v in existing.values()) and
+                 set(existing) <= set(spec))
+        ensure(existing is None or owned,f"El hook de Puente ha sido modificado en {path}")
+        if remove and "puente" in doc:
+            del doc["puente"]
+            plan.change(path,raw,as_json(doc) if doc else None)
+        elif not remove and existing != spec:
+            doc["puente"] = spec
+            plan.change(path,raw,as_json(doc))
+
     def _json_server(self,plan,path,client,remove):
         raw = read(path)
         doc = obj(raw,path)
@@ -429,16 +447,18 @@ fi
                     self._hooks(plan,self.home/".claude/settings.json","claude",remove)
             elif client=="codex":
                 self._codex(plan,remove)
-            elif client=="deepseek-harness":
-                self._harness(plan,paths[client],remove)
                 if hooks:
                     self._hooks(plan,self.home/".codex/hooks.json","codex",remove)
+            elif client=="deepseek-harness":
+                self._harness(plan,paths[client],remove)
             else:
                 path = paths[client]
                 if client=="opencode" and path.with_suffix(".jsonc").exists():
                     ensure(not path.exists(), "OpenCode usa dos archivos globales de configuración.")
                     path = path.with_suffix(".jsonc")
                 self._json_server(plan,path,"kimi" if client=="kimi-code" else client,remove)
+                if client=="agy" and hooks:
+                    self._agy_hooks(plan,self.home/".gemini/config/hooks.json",remove)
                 if client=="kimi-code" and hooks:
                     text = "\n\n".join('[[hooks]]\nevent = "'+event+'"\ncommand = '+
                                       json.dumps(self._hook("kimi"))+"\ntimeout = 4"
@@ -471,7 +491,7 @@ def main():
     cli = argparse.ArgumentParser(description="Instalación local reversible de Puente")
     cli.add_argument("action",choices=("install","uninstall"))
     cli.add_argument("--clients",nargs="*",choices=CLIENTS,default=list(CLIENTS))
-    cli.add_argument("--hooks",action="store_true",help="avisos de sesión de Claude Code, Codex, OpenCode y Kimi Code")
+    cli.add_argument("--hooks",action="store_true",help="avisos de sesión de Antigravity (agy), Claude Code, Codex, OpenCode y Kimi Code")
     cli.add_argument("--rules",action="store_true",help="instrucciones compartidas para agentes")
     cli.add_argument("--dry-run",action="store_true")
     args = cli.parse_args()

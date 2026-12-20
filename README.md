@@ -185,7 +185,7 @@ Set-Location -LiteralPath 'C:\dev\agent-bridge'
 | MCP for Codex and Claude Code only | `python3.13.exe -I install.py install --clients codex claude --dry-run` |
 | Codex, Claude Code, and OpenCode with hooks and rules | `python3.13.exe -I install.py install --clients codex claude opencode --hooks --rules --dry-run` |
 | OpenCode, Kimi Code, and DeepSeek Harness with available hooks | `python3.13.exe -I install.py install --clients opencode kimi-code deepseek-harness --hooks --dry-run` |
-| All nine profiles and all integrations | `python3.13.exe -I install.py install --hooks --rules --dry-run` |
+| All ten profiles and all integrations | `python3.13.exe -I install.py install --hooks --rules --dry-run` |
 
 Repeat the command you chose without `--dry-run` to apply it. For a full install, run the following commands.
 
@@ -226,7 +226,7 @@ This `PATH` change lasts for the current shell. To keep it, include `~/.local/bi
 | --- | --- |
 | `--clients` followed by names | Adds those [client profiles](#client-profiles) to the set Puente already manages. |
 | `--clients` with no names | On a fresh install, creates the CLI and shared files without registering clients. On an existing install, keeps the previous profiles. |
-| Omit `--clients` | Selects all nine profiles, even if some applications are missing. This includes registration via the Claude Code CLI. |
+| Omit `--clients` | Selects all ten profiles, even if some applications are missing. This includes registration via the Claude Code CLI. |
 | `--hooks` | Enables available notification hooks for the selected clients. |
 | `--rules` | Adds coordination guidelines to the instruction files the installer manages. |
 | `--dry-run` | Builds a plan and detects conflicts before writing. Works for installation and removal. |
@@ -263,6 +263,7 @@ Pass the names in the first column to `install.py install --clients`. See [versi
 
 | Profile | Main configuration | How the session checks Puente |
 | --- | --- | --- |
+| [`agy`](#antigravity-agy-setup) | `~/.gemini/config/mcp_config.json` and `~/.gemini/config/hooks.json` | Hooks at startup (`SessionStart`), before model calls (`PreInvocation`), and at turn end (`Stop`). |
 | [`claude`](#claude-code-setup) | User MCP registration via `claude mcp` and `~/.claude/settings.json` | Hooks at startup, prompt submission, after tool use, and on session end. |
 | [`codex`](#codex-setup) | `~/.codex/config.toml` and `~/.codex/hooks.json` | Same events, subject to client trust settings. |
 | [`opencode`](#opencode-setup) | `~/.config/opencode/opencode.json` or `opencode.jsonc` and `plugins/puente.js` | The plugin checks when preparing context. |
@@ -274,6 +275,16 @@ Pass the names in the first column to `install.py install --clients`. See [versi
 | [`warp-cli`](#warp-warp-agent-cli-and-oz) | Warp Agent CLI's global file for your operating system | Explicit checks from that CLI. |
 
 All registrations point to the same local state. The `kimi` and `kimi-code` profiles both use the internal client name `kimi`. Both DeepSeek integrations use `deepseek`. Separate conversations still have separate identities.
+
+### Antigravity (`agy`) setup
+
+The `agy` profile writes the `mcpServers.puente` entry in `~/.gemini/config/mcp_config.json` (handling an initially empty file). With `--hooks`, it adds a `puente` hook group to `~/.gemini/config/hooks.json` for `SessionStart`, `PreInvocation`, and `Stop`:
+
+- `SessionStart` registers the conversation using its `conversationId` and injects the public `@id` and private `handle`.
+- `PreInvocation` reminds the agent of pending messages at the start of a turn (`invocationNum == 0`) and notifies once mid-turn when a newer message arrives.
+- `Stop` wakes the agent (`decision: "continue"`) if a fresh unnotified message arrives right before a normal turn end (`NO_TOOL_CALL`), without looping.
+
+In the shell, the CLI automatically detects `ANTIGRAVITY_CONVERSATION_ID`, so each Antigravity conversation keeps its own mailbox and shares it with its hooks and MCP handle. With `--rules`, coordination guidelines are loaded automatically from `~/.agents/AGENTS.md`. Start a new `agy` session after installing so Antigravity loads the updated MCP and hook files.
 
 ### Claude Code setup
 
@@ -494,6 +505,7 @@ Commands that need a mailbox follow the order below. See the [CLI](puente/cli.py
 | `opencode` | `OPENCODE_SESSION_ID` |
 | `kimi` | `KIMI_SESSION_ID`, `KIMI_CODE_SESSION_ID` |
 | `deepseek` | `DEEPSEEK_SESSION_ID` |
+| `agy` | `ANTIGRAVITY_CONVERSATION_ID` |
 
 Terminal detection checks `WARP_TERMINAL_SESSION_UUID`, `WT_SESSION`, `TERM_SESSION_ID`, `ITERM_SESSION_ID`, and `PUENTE_SHELL_ID` in that order. Availability depends on the application. The shell launcher supplies `PUENTE_SHELL_ID` when it knows the parent process.
 
@@ -509,6 +521,7 @@ One MCP server can serve several conversations, so its process ID cannot identif
 | Claude with `CLAUDE_CODE_SESSION_ID` available | Native identifier from the environment. |
 | OpenCode with `ai.opencode/sessionID` in `params._meta` | Session identifier supplied by the client. |
 | Codex with recognized metadata | First available value from `threadId`, `thread_id`, `openai/threadId`, `sessionId`, or `openai/session`. |
+| Antigravity (`agy`) with recognized metadata | First available value from `conversationId`, `conversation_id`, or `sessionId`. |
 | No reliable identifier | A fresh random identity on each call to `puente_connect`. |
 
 **If a hook has already provided a `handle`, reuse it.** Otherwise, connect once and keep the returned value for the conversation. On clients without native session identification, connecting again without `session` can leave pending messages in the previous mailbox. Reusing the same display name alone cannot recover it.
@@ -1118,7 +1131,7 @@ Use your client's MCP library to populate request metadata. Negotiation, discove
 ### Transport limits and errors
 
 - Request identifiers can be strings or integers. Keep an `id` unique while a wait with that identifier is active.
-- A server process accepts up to eight simultaneous waiting `puente_inbox` calls. Separate threads let other calls proceed. Each MCP wait accepts 0 to 25 seconds.
+- A server process accepts up to eight simultaneous waiting `puente_inbox` calls. Separate threads let other calls proceed. Each MCP wait accepts 0 to 120 seconds.
 - Input is limited to 1 MiB per line, including the line terminator if present. For an oversized line, the server discards the rest of that line so it can continue reading the stream.
 - The server implements `initialize`, `server/discover`, `ping`, `tools/list`, `tools/call`, and wait cancellation. It exposes no resources, prompt templates, shell, or administrative tools.
 
@@ -1151,13 +1164,13 @@ A client may send the hook a larger object with turn data. The [hook implementat
 | `PostToolUse` | Compares the highest pending message number with the last recorded notification. | When a newer message is pending. |
 | `SessionEnd` | Marks the mailbox inactive if it exists and releases its reservations. | No text is added. |
 
-The installer registers all four events for Claude Code and Codex. For Kimi Code, it registers all except `PostToolUse`. The OpenCode plugin invokes startup logic when preparing context and may repeat the reminder. See [OpenCode setup](#opencode-setup) for version differences.
+The installer registers all four events for Claude Code and Codex. For Antigravity (`agy`), it registers `SessionStart`, `PreInvocation`, and `Stop` in `~/.gemini/config/hooks.json`. For Kimi Code, it registers all except `PostToolUse`. The OpenCode plugin invokes startup logic when preparing context and may repeat the reminder. See [OpenCode setup](#opencode-setup) for version differences.
 
 The last notified message number and the acknowledgment of a delivery are independent. Receiving a notification leaves the message in the inbox. Notification state alone cannot tell you whether the model saw the context.
 
 ### Missed notifications
 
-Hooks are designed to let the client continue working if the mailbox is unavailable. The hook discards input over 4 MiB, invalid data, and unknown events. It uses a shorter SQLite lock timeout of 0.4 seconds. If the operation fails, the hook may exit silently.
+Hooks are designed to let the client continue working if the mailbox is unavailable. The hook discards input over 4 MiB, invalid data, and unknown events. It uses a shorter SQLite lock timeout of 1.5 seconds and a read-only fast path when no new messages exist. If the operation fails, the hook may exit silently.
 
 Check the inbox explicitly in those cases. To suppress notifications temporarily, set `PUENTE_DISABLE_HOOKS=1` before starting the client. The CLI and MCP server remain available. In OpenCode this setting also stops the plugin from supplying identity information to the shell.
 
@@ -1297,7 +1310,7 @@ Puente rejects patterns resembling its own handles in messages, names, rooms, an
 | Message number | Positive integer up to `2^63 - 1`. The `after` cursor also accepts 0. |
 | Inbox page | 1 to 100 messages. Default 20. |
 | Acknowledgment batch | 1 to 100 numbers per operation. |
-| Inbox wait | 0 to 300 seconds in the CLI. 0 to 25 in MCP and `call`. Default 0. |
+| Inbox wait | 0 to 300 seconds in the CLI. 0 to 120 in MCP and `call`. Default 0. |
 | Concurrent MCP waits | Up to 8 per server process. |
 | Visible participants and reservations | Up to 200 of each per query. `rooms` returns up to 200 active scopes. |
 | Resources per operation | 1 to 50, up to 512 characters each. |
@@ -1790,7 +1803,7 @@ Set-Location -LiteralPath 'C:\dev\agent-bridge'
 | Solo Codex y Claude Code, con MCP | `python3.13.exe -I install.py install --clients codex claude --dry-run` |
 | Codex, Claude Code y OpenCode con avisos y reglas | `python3.13.exe -I install.py install --clients codex claude opencode --hooks --rules --dry-run` |
 | Solo OpenCode, Kimi Code y DeepSeek Harness | `python3.13.exe -I install.py install --clients opencode kimi-code deepseek-harness --hooks --dry-run` |
-| Los nueve perfiles y todas las integraciones | `python3.13.exe -I install.py install --hooks --rules --dry-run` |
+| Los diez perfiles y todas las integraciones | `python3.13.exe -I install.py install --hooks --rules --dry-run` |
 
 Para aplicar la modalidad elegida, repite su orden sin `--dry-run`. La instalación completa queda así.
 
@@ -1831,7 +1844,7 @@ El cambio de `PATH` anterior dura lo que dure esa shell. Para conservarlo, inclu
 | --- | --- |
 | `--clients` con nombres | Añade esos perfiles al conjunto ya administrado. Los nombres válidos aparecen en la tabla de clientes. |
 | `--clients` sin nombres | En una instalación nueva genera la terminal y los archivos comunes sin registrar clientes. En una existente conserva los anteriores. |
-| Sin `--clients` | Selecciona los nueve perfiles, aunque algunas aplicaciones todavía no estén instaladas. Incluye el registro mediante la CLI de Claude Code. |
+| Sin `--clients` | Selecciona los diez perfiles, aunque algunas aplicaciones todavía no estén instaladas. Incluye el registro mediante la CLI de Claude Code. |
 | `--hooks` | Activa las integraciones de avisos disponibles para los clientes seleccionados. |
 | `--rules` | Añade pautas de coordinación a los archivos de instrucciones que administra el instalador. |
 | `--dry-run` | Genera el plan y detecta conflictos antes de escribir. Sirve tanto para instalar como para retirar. |
@@ -1868,6 +1881,7 @@ La columna «Perfil» contiene los valores que acepta `install.py install --clie
 
 | Perfil | Configuración principal | Aviso automático de Puente |
 | --- | --- | --- |
+| [`agy`](#antigravity-agy) | `~/.gemini/config/mcp_config.json` y `~/.gemini/config/hooks.json` | Inicio (`SessionStart`), antes de cada invocación (`PreInvocation`) y al cerrar turno (`Stop`). |
 | [`claude`](#claude-code) | Registro MCP de usuario mediante `claude mcp` y `~/.claude/settings.json` | Inicio, petición, después de herramientas y cierre de presencia. |
 | [`codex`](#codex) | `~/.codex/config.toml` y `~/.codex/hooks.json` | Los mismos eventos, sujetos a la confianza del cliente. |
 | [`opencode`](#opencode) | `~/.config/opencode/opencode.json` o `opencode.jsonc` y `plugins/puente.js` | Al preparar el contexto mediante el complemento. |
@@ -1879,6 +1893,16 @@ La columna «Perfil» contiene los valores que acepta `install.py install --clie
 | [`warp-cli`](#warp-warp-agent-cli-y-oz) | Archivo global de Warp Agent CLI según el sistema operativo | Consulta explícita desde esa CLI. |
 
 Los registros usan el mismo estado local. Los perfiles `kimi` y `kimi-code` se identifican internamente como `kimi`. Las dos integraciones de DeepSeek utilizan `deepseek`. Las distintas conversaciones conservan identidades independientes.
+
+### Antigravity (`agy`)
+
+El perfil `agy` escribe la entrada `mcpServers.puente` en `~/.gemini/config/mcp_config.json` (incluso si el archivo está inicialmente vacío). Con `--hooks`, añade el bloque `puente` en `~/.gemini/config/hooks.json` para los eventos `SessionStart`, `PreInvocation` y `Stop`:
+
+- `SessionStart` registra la conversación con su `conversationId` e inyecta la dirección `@id` y el `handle` privado.
+- `PreInvocation` recuerda mensajes pendientes al iniciar cada turno (`invocationNum == 0`) y avisa una sola vez a mitad de turno cuando llega un mensaje nuevo.
+- `Stop` despierta al agente (`decision: "continue"`) si llega un mensaje nuevo sin notificar justo antes de cerrar un turno normal (`NO_TOOL_CALL`), sin entrar en bucle.
+
+Desde la terminal, la CLI detecta automáticamente `ANTIGRAVITY_CONVERSATION_ID`, de modo que cada conversación de Antigravity tiene su propio buzón compartido con sus hooks y su `handle` MCP. Con `--rules`, las pautas de coordinación se cargan desde `~/.agents/AGENTS.md`. Tras instalar, abre una sesión nueva de `agy` para cargar la configuración MCP y los hooks.
 
 ### Claude Code
 
@@ -2099,6 +2123,7 @@ Las órdenes que necesitan un buzón siguen este orden. Lo implementan [la CLI](
 | `opencode` | `OPENCODE_SESSION_ID` |
 | `kimi` | `KIMI_SESSION_ID`, `KIMI_CODE_SESSION_ID` |
 | `deepseek` | `DEEPSEEK_SESSION_ID` |
+| `agy` | `ANTIGRAVITY_CONVERSATION_ID` |
 
 La detección de terminal consulta `WARP_TERMINAL_SESSION_UUID`, `WT_SESSION`, `TERM_SESSION_ID`, `ITERM_SESSION_ID` y `PUENTE_SHELL_ID` en ese orden. Su disponibilidad depende de la aplicación. El lanzador de shell aporta `PUENTE_SHELL_ID` cuando conoce el proceso padre.
 
@@ -2114,6 +2139,7 @@ Un servidor MCP puede atender varias conversaciones. Por eso el proceso del serv
 | Cliente Claude con `CLAUDE_CODE_SESSION_ID` disponible | Identificador nativo del entorno. |
 | OpenCode con `ai.opencode/sessionID` en `params._meta` | Identificador de sesión aportado por el cliente. |
 | Codex con metadatos reconocidos | Primer valor disponible de `threadId`, `thread_id`, `openai/threadId`, `sessionId` u `openai/session`. |
+| Antigravity (`agy`) con metadatos reconocidos | Primer valor disponible de `conversationId`, `conversation_id` o `sessionId`. |
 | No hay identificador fiable | Se genera una identidad aleatoria nueva en cada llamada a `puente_connect`. |
 
 **Si un aviso ya te ha entregado un `handle`, reutilízalo.** Si no lo tienes, conecta una vez y conserva el valor durante la conversación. En clientes sin identificación nativa, volver a conectar sin `session` puede dejar el buzón anterior con mensajes pendientes. Usar el mismo nombre visible no lo recupera.
@@ -2724,7 +2750,7 @@ Usa la biblioteca MCP de tu cliente para completar los metadatos de sus peticion
 ### Límites del transporte y errores
 
 - Los identificadores de petición pueden ser cadenas o enteros. Evita repetir un `id` mientras otra espera con ese identificador siga activa.
-- El proceso admite hasta ocho consultas `puente_inbox` con espera simultánea. Las ejecuta en hilos independientes para que las demás llamadas puedan avanzar. Cada espera MCP admite de 0 a 25 segundos.
+- El proceso admite hasta ocho consultas `puente_inbox` con espera simultánea. Las ejecuta en hilos independientes para que las demás llamadas puedan avanzar. Cada espera MCP admite de 0 a 120 segundos.
 - La lectura está limitada a 1 MiB por línea, incluido su terminador si se envía. Si una línea excede el límite, se descarta hasta el final de esa línea para poder seguir leyendo el flujo.
 - El servidor implementa `initialize`, `server/discover`, `ping`, `tools/list`, `tools/call` y la cancelación de esperas. No publica recursos, plantillas de prompts, una shell ni herramientas administrativas.
 
@@ -2757,13 +2783,13 @@ El cliente puede enviar al hook un objeto más amplio con datos del turno. [El c
 | `PostToolUse` | Compara el número más alto de los pendientes con el último aviso registrado. | Cuando hay un mensaje posterior al ya notificado. |
 | `SessionEnd` | Si el buzón existe, cierra su presencia y libera sus reservas. | No añade texto. |
 
-En Claude Code y Codex el instalador registra los cuatro eventos. En Kimi Code registra todos salvo `PostToolUse`. El complemento de OpenCode llama a la lógica de inicio al preparar el contexto y puede repetir el recordatorio. Consulta las diferencias entre versiones en [OpenCode](#opencode).
+En Claude Code y Codex el instalador registra los cuatro eventos. En Antigravity (`agy`) registra `SessionStart`, `PreInvocation` y `Stop` en `~/.gemini/config/hooks.json`. En Kimi Code registra todos salvo `PostToolUse`. El complemento de OpenCode llama a la lógica de inicio al preparar el contexto y puede repetir el recordatorio. Consulta las diferencias entre versiones en [OpenCode](#opencode).
 
 El número usado para evitar avisos repetidos y la confirmación de una entrega son independientes. Haber recibido un aviso no retira el mensaje de la bandeja. El estado de notificación tampoco demuestra que el modelo haya visto el contexto.
 
 ### Si un aviso se pierde
 
-Los hooks están diseñados para que un problema del buzón no bloquee el trabajo del cliente. El proceso descarta entradas de más de 4 MiB, datos inválidos y eventos que no reconoce. Utiliza una espera de bloqueo de SQLite más corta, de 0,4 segundos. Si no puede completar la operación, puede terminar sin mostrar nada.
+Los hooks están diseñados para que un problema del buzón no bloquee el trabajo del cliente. El proceso descarta entradas de más de 4 MiB, datos inválidos y eventos que no reconoce. Utiliza una espera de bloqueo de SQLite de 1,5 segundos y una ruta rápida de solo lectura cuando no hay mensajes nuevos. Si no puede completar la operación, puede terminar sin mostrar nada.
 
 En esos casos consulta la bandeja explícitamente. Para desactivar temporalmente los avisos desde el entorno, define `PUENTE_DISABLE_HOOKS=1` antes de iniciar el cliente. Los comandos de terminal y el servidor MCP siguen disponibles. En OpenCode, esa variable también desactiva la aportación de identidad a la shell por parte del complemento.
 
@@ -2903,7 +2929,7 @@ Puente rechaza patrones que se parecen a sus propios `handles` en mensajes, nomb
 | Número de mensaje | Entero positivo de hasta `2^63 - 1`. En `after` se admite también 0. |
 | Página de bandeja | Entre 1 y 100 mensajes. Por defecto 20. |
 | Grupo de acuses | Entre 1 y 100 números por operación. |
-| Espera de bandeja | De 0 a 300 segundos en la CLI. De 0 a 25 en MCP y `call`. Por defecto 0. |
+| Espera de bandeja | De 0 a 300 segundos en la CLI. De 0 a 120 en MCP y `call`. Por defecto 0. |
 | Esperas MCP concurrentes | Hasta 8 por proceso de servidor. |
 | Participantes y reservas visibles | Hasta 200 de cada clase por consulta. `rooms` devuelve hasta 200 ámbitos activos. |
 | Recursos por operación | De 1 a 50, de hasta 512 caracteres cada uno. |

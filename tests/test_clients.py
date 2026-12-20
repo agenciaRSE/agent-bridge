@@ -199,6 +199,78 @@ class ClientsTest(unittest.TestCase):
         for data in ("", "{}", "{invalid", '{"hook_event_name":"SessionStart","session_id":1}'):
             self.assertFalse(self.cli("hook","--client","codex",data=data,parse=False).strip())
 
+    def test_agy_hooks_cli_and_two_agy_sessions_exchange_messages(self):
+        def agy_hook(event, conv, *, invocation=None, use_workspace_paths=False):
+            data = {"hookEventName": event, "conversationId": conv, "lastUserInput": "PRIVATE-PROMPT"}
+            if use_workspace_paths:
+                data["workspacePaths"] = [str(self.cwd)]
+            else:
+                data["cwd"] = str(self.cwd)
+            if invocation is not None:
+                data["invocationNum"] = invocation
+            return json.loads(self.cli("hook","--client","agy",data=json.dumps(data),parse=False))
+
+        start_a = agy_hook("SessionStart", "conv-a", use_workspace_paths=True)
+        start_b = agy_hook("SessionStart", "conv-b")
+        msg_a = start_a["injectSteps"][0]["systemMessage"]["systemMessage"]
+        msg_b = start_b["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertNotIn("PRIVATE", msg_a)
+
+        env_a = {"ANTIGRAVITY_CONVERSATION_ID": "conv-a"}
+        env_b = {"ANTIGRAVITY_CONVERSATION_ID": "conv-b"}
+        box_a = self.cli("join", "--name", "agy-a", env=env_a)
+        box_b = self.cli("join", "--name", "agy-b", env=env_b)
+        self.assertEqual(box_a["client"], "agy")
+        self.assertEqual(box_b["client"], "agy")
+        self.assertNotEqual(box_a["id"], box_b["id"])
+        self.assertIn(box_a["handle"], msg_a)
+        self.assertIn(box_b["handle"], msg_b)
+
+        # No pending messages -> PreInvocation returns empty JSON object.
+        self.assertEqual(agy_hook("PreInvocation", "conv-b", invocation=0), {})
+        self.assertEqual(agy_hook("PreInvocation", "conv-b", invocation=1), {})
+
+        # Session A sends to Session B via MCP using its handle from SessionStart.
+        api = self.pipe("agy")
+        sent = api.tool("send", handle=box_a["handle"], to=box_b["id"], text="Hola desde agy A")
+
+        # Mid-turn PreInvocation (invocationNum=1) notifies once for the fresh message.
+        alert = agy_hook("PreInvocation", "conv-b", invocation=1)
+        alert_text = alert["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("Pendientes: 1", alert_text)
+        self.assertNotIn("Hola desde agy A", alert_text)
+        # Subsequent mid-turn PreInvocation without new messages is silent ({}).
+        self.assertEqual(agy_hook("PreInvocation", "conv-b", invocation=2), {})
+        # Next user turn (invocationNum=0) still reminds because message is unacknowledged.
+        remind = agy_hook("PreInvocation", "conv-b", invocation=0)
+        self.assertIn("Pendientes: 1", remind["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+        # Session B reads, replies, and acknowledges via MCP.
+        inbox = api.tool("inbox", handle=box_b["handle"])["messages"]
+        self.assertEqual(inbox[0]["text"], "Hola desde agy A")
+        api.tool("send", handle=box_b["handle"], reply_to=sent["id"], text="Recibido en agy B")
+        api.tool("ack", handle=box_b["handle"], ids=[sent["id"]])
+        self.assertEqual(agy_hook("PreInvocation", "conv-b", invocation=0), {})
+        self.assertEqual(api.tool("receipt", handle=box_a["handle"], id=sent["id"])["pending"], 0)
+        self.assertEqual(api.tool("inbox", handle=box_a["handle"])["messages"][0]["text"], "Recibido en agy B")
+
+        # Stop hook wakes agy if a fresh message arrives right before turn end, without looping.
+        def stop_hook(conv, *, reason="NO_TOOL_CALL", continuing=False):
+            data = {"hookEventName": "Stop", "conversationId": conv, "cwd": str(self.cwd),
+                    "terminationReason": reason, "continuationActive": continuing}
+            return json.loads(self.cli("hook","--client","agy",data=json.dumps(data),parse=False))
+
+        self.assertEqual(stop_hook("conv-b"), {})
+        api.tool("send", handle=box_a["handle"], to=box_b["id"], text="Espera antes de parar")
+        self.assertEqual(stop_hook("conv-b", reason="USER_CANCELED"), {})
+        self.assertEqual(stop_hook("conv-b", continuing=True), {})
+        wake = stop_hook("conv-b")
+        self.assertEqual(wake["decision"], "continue")
+        self.assertIn("Pendientes: 1", wake["reason"])
+        self.assertNotIn("Espera antes de parar", wake["reason"])
+        # Already notified -> second Stop does not loop.
+        self.assertEqual(stop_hook("conv-b"), {})
+
     def test_cli_unknown_target_and_claim_collision(self):
         a = ["--session","a"]
         b = ["--session","b"]
