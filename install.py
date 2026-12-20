@@ -332,18 +332,38 @@ fi
         payload(self.app/"deepseek-harness.yaml",self._harness_patch())
         payload(self.app/"mcp.json",as_json({"mcpServers":{"puente":self._config("agent")}}))
         payload(self.app/"oz.json",as_json({"puente":self._config("oz")}))
-        payload(self.app/"LEEME.md",(ROOT/"README.md").read_bytes() if (ROOT/"README.md").is_file() else None)
+        guide = read(ROOT/"README.md")
+        payload(self.app/"LEEME.md",guide)
+        # Keep the installed guide usable offline. Only manage local image paths
+        # from the guide and previously tracked assets, never arbitrary links.
+        previous_files = old.get("files",{})
+        image_path = re.compile(r"docs/assets/[a-z0-9-]+\.(?:gif|png|webp)")
+        images = set() if remove else set(image_path.findall((guide or b"").decode("utf-8")))
+        tracked = {key for key in previous_files if image_path.fullmatch(key)}
+        for key in sorted(images | tracked):
+            target = self.app/key
+            ensure(target.parent.resolve()==self.app.resolve()/"docs/assets",
+                   f"Directorio de imágenes redirigido: {target.parent}")
+            if key in images:
+                ensure((ROOT/key).resolve().is_relative_to(ROOT.resolve()),f"Imagen fuera del repo: {key}")
+                asset = read(ROOT/key)
+                if asset is None and key in tracked:
+                    asset = read(target)  # Keep a tracked copy during a partial checkout.
+                payload(target,asset)
+            else:
+                contents[target] = None  # Retire an illustration dropped from the guide.
         digests = {}
         for path,content in contents.items():
+            key = path.relative_to(self.app).as_posix() if path.is_relative_to(self.app) else path.name
             previous = read(path)
             if previous is not None:
-                ensure(old.get("files",{}).get(path.name)==sha(previous),
+                ensure(previous_files.get(key)==sha(previous),
                        f"No se sobrescribe un archivo sin identificar o modificado: {path}")
-            if remove:
+            if remove or content is None:
                 plan.change(path,previous,None)
             else:
                 plan.change(path,previous,content)
-                digests[path.name]=sha(content)
+                digests[key]=sha(content)
         return digests
 
     def _harness_patch(self):

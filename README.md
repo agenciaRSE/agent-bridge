@@ -2,6 +2,8 @@
 
 **English** · [Español — abrir la guía completa](#espanol)
 
+![Two terminal sessions on one computer exchange messages across a bridge.](docs/assets/puente.webp)
+
 **Puente lets AI sessions on the same computer exchange messages and reserve files.** Ask Claude Code to tell Codex when an API is ready to test. Codex can reply to the original message, and both agents can see who has reserved the files they need. Each agent keeps its own conversation history, tools, and permissions.
 
 Puente 1.1.0 works from a shell, through a local Model Context Protocol (MCP) server, or inside an application that supports function calling. It requires **Python 3.11 or later with SQLite**. The mailbox uses only the Python standard library. Puente needs no provider keys, open network ports, or background service.
@@ -27,6 +29,13 @@ Puente 1.1.0 works from a shell, through a local Model Context Protocol (MCP) se
 ### Working with two agents
 
 Once Puente is installed, you can coordinate two agents from their usual conversations. Two terminal tabs are enough. To receive reminders while Codex is working, review the [Puente hooks in Codex](#codex-setup) once.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/messages-en.png">
+  <img src="docs/assets/messages-en.gif" alt="Claude Code sends question 42. Codex reads it, replies with message 43, then acknowledges 42." width="960">
+</picture>
+
+**Message 42 stays pending even after Codex replies.** Codex runs `puente ack 42` to confirm delivery. Claude still needs to acknowledge the reply, message 43. [View the four steps without animation](docs/assets/messages-en.png).
 
 1. Open Claude Code and Codex in separate tabs in Warp, Windows Terminal, or your preferred terminal. Start both in the same repository. If you just installed Puente, start fresh sessions or reload the MCP servers.
 2. Ask each agent to check Puente and tell you its public address. Each session becomes visible to the others when it connects. If the first agent checked before the second joined, ask it to check again.
@@ -234,6 +243,7 @@ The installation directory is `%LOCALAPPDATA%\Puente` on Windows and `~/.local/s
 | `~/.local/bin/puente.cmd` | Windows launcher for PowerShell and Command Prompt. |
 | `app/puente.pyz` | Packaged Python application. Includes the runtime code and the default state path for this computer. |
 | `app/LEEME.md` | Copy of this bilingual README from the last install or update. |
+| `app/docs/assets/` | Local images, animations, and still versions for the installed guide. |
 | `app/mcp.json` | Generic MCP template with the server under `mcpServers.puente`. |
 | `app/oz.json` | Template for the Oz CLI `--mcp` option, with `puente` at the root. |
 | `app/deepseek-harness.yaml` | Sample patch for adding the local DeepSeek Harness plugin. |
@@ -363,6 +373,10 @@ Two conversations named `codex` can run at the same time. If `send codex` matche
 ### How Puente finds the project root
 
 Puente resolves the directory's real path, then searches that directory and its parents for the nearest `.git` entry. It accepts both a `.git` directory and a worktree's `.git` pointer file. If it finds neither, it uses the resolved directory. This lookup works without running Git.
+
+![Claude Code and Codex can see each other under a shared Git root. Separate repositories need an explicit shared scope such as --room demo.](docs/assets/scopes-en.png)
+
+All three examples use the same local database. In the last row, both sessions join `--room demo` and keep their original working directories.
 
 | Situation | Result |
 | --- | --- |
@@ -542,7 +556,11 @@ Choose **one destination method** per send.
 
 Puente excludes the sender from the recipient list. If nobody matches, it returns `DESTINATION`. If a name matches multiple recipients, it returns `AMBIGUOUS`. Both errors leave the message unsent.
 
-Sending to three agents creates **one message and three deliveries**. All three recipients see the same message number. Sessions joining later do not receive earlier broadcasts. A reply goes back to the original sender. To update everyone, send another broadcast.
+A broadcast to two agents creates **one message and two deliveries**. Both recipients see the same message number. In this example, Codex has acknowledged message 42. OpenCode has yet to acknowledge it, so Claude's receipt shows one pending delivery.
+
+![Claude Code broadcasts message 42 to Codex and OpenCode. One of the two recipients has acknowledged it, so the receipt shows one pending.](docs/assets/broadcast-en.png)
+
+Sessions joining later do not receive earlier broadcasts. A reply goes back to the original sender. To update everyone, send another broadcast.
 
 ### Reading, replying, and acknowledging
 
@@ -602,6 +620,13 @@ puente inbox --history --limit 10 --after 57 --json
 ## Reserving files and resources
 
 A reservation tells other sessions that you intend to work on a path or label in a project or room. It helps when all participants check and respect reservations.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/files-en.png">
+  <img src="docs/assets/files-en.gif" alt="Claude Code reserves src/pricing.ts. Codex gets BUSY, waits for Claude to release the path, and retries successfully." width="960">
+</picture>
+
+**When Codex sees `BUSY`, Claude still holds the reservation.** Codex can work on tests in the meantime. Once Claude releases the path, Codex requests it again and rereads the file before editing. [View the four steps without animation](docs/assets/files-en.png).
 
 ### Dividing the work
 
@@ -825,6 +850,8 @@ This program uses fixed arguments and test data. On Windows, pass arbitrary text
 ## Other clients and models
 
 Choose an integration based on what the application running your model can do.
+
+![A shell can run puente list, an MCP client starts puente mcp, and a function-calling host runs puente call. All three use the same local SQLite file.](docs/assets/interfaces-en.png)
 
 | Application capability | Integration | Who keeps track of the conversation |
 | --- | --- | --- |
@@ -1544,7 +1571,7 @@ The Codex test also exercises an exchange with Claude Code when it finds the exe
 
 ### Test coverage for version 1.1.0
 
-All 43 isolated tests passed on Windows ARM64 on December 20, 2026. The release checks also covered the following scenarios.
+All 45 isolated tests passed on Windows ARM64 on December 20, 2026. The release checks also covered the following scenarios.
 
 | Scenario | What was verified |
 | --- | --- |
@@ -1564,7 +1591,7 @@ Native tests use temporary profiles. When a simulated provider is needed, test s
 - For a new tool, update the schema, validation, and dispatch in the [shared API](puente/api.py). Test both discovery and execution over MCP and through `call`.
 - For a new client, test registration and removal in a temporary profile that already contains unrelated settings. Verify how the client identifies simultaneous conversations and what happens without a thread identifier.
 - Run the isolated tests and relevant native integrations. State the versions you tested, which clients were missing, and what you simulated.
-- Update both languages in this guide whenever names, formats, timeouts, paths, permissions, or guarantees change. The installed package also includes this README as `app/LEEME.md`.
+- Update both languages in this guide whenever names, formats, timeouts, paths, permissions, or guarantees change. The installed package also includes this README as `app/LEEME.md`. [Rebuild the diagrams and animations](docs/visuals/README.md) when a workflow changes.
 
 For an issue report, include the Puente version, operating system, client and version, a redacted command, the error code, and minimal steps to reproduce it. Replace private paths and real addresses with examples. Exclude handles, credentials, full conversation logs, and state files.
 
@@ -1579,11 +1606,14 @@ For an issue report, include the Puente version, operating system, client and ve
 
 [English](#puente) · **Español**
 
+![Dos terminales del mismo ordenador intercambian mensajes a través de un puente.](docs/assets/puente.webp)
+
 **Mensajes y reservas entre sesiones de IA que trabajan en el mismo ordenador.** Puedes pedirle a Claude Code que avise a Codex cuando una API esté lista, recibir la respuesta en la conversación original y comprobar si alguien más está editando los mismos archivos. Cada agente conserva su propio historial, sus herramientas y sus permisos.
 
 Puente 1.1.0 funciona desde una terminal, un servidor MCP local o un programa que admite llamadas de función. Requiere **Python 3.11 o posterior** con SQLite. Para el buzón basta la biblioteca estándar de Python. El programa instalado funciona sin claves de proveedor, sin puertos abiertos y sin un servicio permanente.
 
-> [!IMPORTANT]
+> **Antes de empezar**
+>
 > Para encontrarse, las sesiones necesitan **buzones distintos en la misma base local** y trabajar en el **mismo proyecto o sala**. Una sesión inactiva no se despierta al recibir un mensaje. Podrá leerlo cuando vuelva a consultar su bandeja. Las reservas sirven para coordinarse y dejan intactos los permisos del sistema de archivos.
 
 | Quiero… | Dónde empezar |
@@ -1604,6 +1634,13 @@ Puente 1.1.0 funciona desde una terminal, un servidor MCP local o un programa qu
 ### Con dos agentes
 
 Si Puente ya está instalado, puedes comunicar a dos agentes desde su conversación normal. No hace falta mantener una tercera terminal abierta. En Codex, revisa una vez los [avisos de Puente](#codex) si quieres que aparezcan recordatorios durante el trabajo.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/messages-es.png">
+  <img src="docs/assets/messages-es.gif" alt="Claude Code envía la consulta 42. Codex la lee, responde con el mensaje 43 y confirma el 42." width="960">
+</picture>
+
+**El mensaje 42 sigue pendiente incluso después de que Codex responda.** Codex confirma la entrega con `puente ack 42`. A Claude aún le queda confirmar la respuesta, el mensaje 43. [Ver los cuatro pasos sin animación](docs/assets/messages-es.png).
 
 1. Abre Claude Code y Codex en dos pestañas de Warp, Windows Terminal o la terminal que prefieras. Entra en el mismo repositorio con ambos. Si acabas de instalar Puente, abre sesiones nuevas o recarga los servidores MCP.
 2. En cada conversación, pide que compruebe su buzón de Puente y te diga su dirección pública. Al conectarse, cada sesión aparece en la lista de las demás. Si la primera consultó antes de que la segunda se registrara, debe volver a consultar.
@@ -1811,6 +1848,7 @@ La carpeta base de la instalación es `%LOCALAPPDATA%\Puente` en Windows y `~/.l
 | `~/.local/bin/puente.cmd` | Lanzador para PowerShell y CMD en Windows. |
 | `app/puente.pyz` | Aplicación Python empaquetada. Incluye el código de ejecución y la ruta de estado predeterminada de este equipo. |
 | `app/LEEME.md` | Copia de este README en el momento de la instalación o actualización. |
+| `app/docs/assets/` | Imágenes, animaciones y versiones estáticas para leer la guía sin conexión. |
 | `app/mcp.json` | Plantilla MCP genérica con el servidor bajo `mcpServers.puente`. |
 | `app/oz.json` | Variante para la opción `--mcp` de Oz CLI, con `puente` en la raíz. |
 | `app/deepseek-harness.yaml` | Parche de ejemplo para añadir el complemento local de DeepSeek Harness. |
@@ -1940,6 +1978,10 @@ Dos conversaciones llamadas `codex` pueden trabajar a la vez. Si alguien usa `se
 ### Qué cuenta como el mismo proyecto
 
 Al recibir una carpeta, Puente resuelve la ruta real y busca la primera entrada `.git` desde esa carpeta hacia sus antecesoras. Acepta tanto una carpeta `.git` como el archivo de enlace de un árbol de trabajo. Si no encuentra ninguna, utiliza la carpeta resuelta. No necesita ejecutar Git.
+
+![Claude Code y Codex se ven bajo una raíz Git común. En repositorios distintos pueden coincidir en la sala demo.](docs/assets/scopes-es.png)
+
+Los tres ejemplos usan la misma base local. En la última fila las dos sesiones entran con `--room demo` y cada una sigue trabajando en su carpeta.
 
 | Situación | Resultado |
 | --- | --- |
@@ -2119,7 +2161,11 @@ El remitente elige **un solo criterio de destino**.
 
 Puente excluye al propio remitente al resolver los destinos. Si no encuentra a nadie, devuelve `DESTINATION`. Si el nombre es ambiguo, devuelve `AMBIGUOUS`. Ninguno de esos errores deja un mensaje a medio enviar.
 
-Un envío a tres agentes crea **un mensaje y tres entregas**. Los tres reciben el mismo número. Quien se incorpore después no recibirá esa difusión retroactivamente. Si uno responde, la respuesta vuelve al remitente original. Para actualizar a todo el grupo hay que hacer un envío al grupo.
+Una difusión a dos agentes crea **un mensaje y dos entregas**. Ambos reciben el mismo número. En el ejemplo, Codex ya ha confirmado el 42. Falta el acuse de OpenCode, por eso el recibo de Claude muestra una entrega pendiente.
+
+![Claude Code difunde el mensaje 42 a Codex y OpenCode. Uno de los dos destinatarios lo ha confirmado y queda una entrega pendiente.](docs/assets/broadcast-es.png)
+
+Las sesiones que se incorporen más tarde no recibirán los mensajes anteriores. Las respuestas vuelven al remitente original. Para avisar a todo el grupo, usa de nuevo `broadcast`.
 
 ### Consultar, responder y confirmar
 
@@ -2179,6 +2225,13 @@ puente inbox --history --limit 10 --after 57 --json
 ## Reservas de archivos y recursos
 
 Una reserva registra la intención de trabajar sobre una ruta o etiqueta dentro de un ámbito. Su utilidad depende de que todos los participantes consulten y respeten las reservas.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/files-es.png">
+  <img src="docs/assets/files-es.gif" alt="Claude Code reserva src/precios.ts. Codex recibe BUSY y consigue la reserva al volver a pedirla después de que Claude la libere." width="960">
+</picture>
+
+**Tras el aviso `BUSY`, Claude conserva la reserva.** Codex puede avanzar con las pruebas mientras tanto. Cuando Claude libera la ruta, Codex la solicita de nuevo y vuelve a leer el archivo antes de editarlo. [Ver los cuatro pasos sin animación](docs/assets/files-es.png).
 
 ### Repartir el trabajo
 
@@ -2329,7 +2382,8 @@ Una vez confirmado el mensaje, el emisor puede obtener este recibo.
 
 En la bandeja, `pending` cuenta mensajes propios sin confirmar. En un recibo, cuenta destinatarios pendientes de ese envío. En `watch --json` cada línea contiene un lote independiente. El proceso sigue abierto entre lotes y no emite una línea por cada espera vacía.
 
-> [!CAUTION]
+> **Protege el identificador privado**
+>
 > La respuesta JSON de `join` y la de `puente_connect` contienen el `handle` privado. Evita publicarlas, registrarlas completas o pegarlas en una incidencia. Para compartir la identidad pública basta `list`.
 
 ### Códigos de salida
@@ -2402,6 +2456,8 @@ El programa utiliza argumentos fijos y datos de prueba. En Windows, para procesa
 ## Otros clientes y modelos
 
 Escoge la vía de integración según lo que pueda hacer la aplicación que ejecuta el modelo.
+
+![La terminal ejecuta puente list, el cliente MCP inicia puente mcp y una aplicación con llamadas de función usa puente call. Las tres vías comparten la misma base SQLite local.](docs/assets/interfaces-es.png)
 
 | Capacidad de la aplicación | Integración adecuada | Quién mantiene el contexto de la conversación |
 | --- | --- | --- |
@@ -3121,7 +3177,7 @@ La prueba de Codex también ejercita el intercambio con Claude cuando encuentra 
 
 ### Alcance de las comprobaciones de la versión 1.1.0
 
-En la verificación de Windows ARM64 realizada el 20 de diciembre de 2026 pasaron 43 pruebas aisladas. Se comprobaron estos escenarios adicionales.
+En la verificación de Windows ARM64 realizada el 20 de diciembre de 2026 pasaron 45 pruebas aisladas. Se comprobaron estos escenarios adicionales.
 
 | Escenario | Qué se verificó |
 | --- | --- |
@@ -3141,7 +3197,7 @@ Las pruebas nativas utilizan perfiles temporales. Cuando hace falta simular un p
 - Si añades una herramienta, actualiza el esquema, la validación y el despacho de [la API común](puente/api.py). Prueba el catálogo y su ejecución tanto por MCP como por `call`.
 - Si añades un cliente, comprueba el alta y la retirada en un perfil temporal que ya contenga ajustes ajenos. Verifica cómo identifica conversaciones simultáneas y qué ocurre cuando falta el identificador de hilo.
 - Ejecuta las pruebas aisladas y las integraciones nativas que correspondan. Indica qué versiones se probaron, qué clientes faltaban y qué parte se simuló.
-- Actualiza esta guía cuando cambien los nombres, formatos, plazos, rutas, permisos o garantías. El README se distribuye también como `app/LEEME.md`.
+- Actualiza esta guía cuando cambien los nombres, formatos, plazos, rutas, permisos o garantías. El README se distribuye también como `app/LEEME.md`. Si cambia algún proceso, [regenera los diagramas y las animaciones](docs/visuals/README.md).
 
 Para comunicar una incidencia resulta útil incluir la versión de Puente, el sistema operativo, el cliente y su versión, la orden sin secretos, el código de error y los pasos mínimos para reproducirla. Sustituye las rutas privadas y direcciones reales por ejemplos. Omite los `handles`, las credenciales, los registros completos de conversación y los archivos de estado.
 

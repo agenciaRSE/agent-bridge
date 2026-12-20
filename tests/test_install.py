@@ -123,6 +123,42 @@ class InstallTest(unittest.TestCase):
         self.plan(remove=True).apply()
         self.assertEqual(self.calls,[False,True])
 
+    def test_guide_images_are_available_offline_and_removed_with_the_guide(self):
+        source = Path(__file__).resolve().parents[1]
+        app = self.base/"app"
+        media = Path("docs/assets")
+        self.setup().plan([]).apply()
+        guide = (app/"LEEME.md").read_bytes()
+        files = json.loads((self.base/"install.json").read_bytes())["files"]
+        self.assertEqual(guide,(source/"README.md").read_bytes())
+        images = [p for p in (source/media).iterdir() if p.suffix in (".png",".gif",".webp")]
+        self.assertEqual({".gif",".png",".webp"},{p.suffix for p in images})
+        for path in images:
+            key = (media/path.name).as_posix()
+            self.assertIn(key.encode(),guide)
+            self.assertIn(key,files)
+            self.assertEqual((app/key).read_bytes(),path.read_bytes())
+        self.assertFalse(self.setup().plan([]).changes)
+        # A partial checkout must not turn a tracked illustration into an unmanaged file.
+        from install import read
+        missing = source/media/"puente.webp"
+        with patch("install.read",side_effect=lambda path: None if path==missing else read(path)):
+            self.assertFalse(self.setup().plan([]).changes)
+        extra = app/media/"other.png"
+        self.write(extra,b"unrelated")
+        self.setup().plan([],remove=True).apply()
+        self.assertEqual(list((app/media).iterdir()),[extra])
+
+    def test_modified_guide_image_is_preserved(self):
+        self.setup().plan([]).apply()
+        cover = self.base/"app/docs/assets/puente.webp"
+        self.assertTrue(cover.is_file())
+        self.write(cover,b"local edit")
+        for remove in (False,True):
+            with self.assertRaises(Conflict):
+                self.setup().plan([],remove=remove)
+            self.assertEqual(cover.read_bytes(),b"local edit")
+
     def test_conflicts_abort_before_writing(self):
         self.write(self.home/".kimi/mcp.json",b'{"mcpServers":{"puente":{"command":"foreign"}}}')
         with self.assertRaises(Conflict):
