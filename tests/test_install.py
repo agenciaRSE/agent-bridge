@@ -104,6 +104,33 @@ class InstallTest(unittest.TestCase):
         self.assertIn("id",json.loads(proc.stdout))
         self.assertTrue((self.base/"state/mail.sqlite3").is_file())
 
+    def test_idle_upgrade_preserves_existing_stop_hooks_and_is_reversible(self):
+        setup = self.setup()
+        other = {"hooks":[{"type":"command","command":setup.python,"args":["other.py"]}]}
+        original = json.loads(self.settings.read_bytes())
+        original["hooks"]["Stop"] = [other]
+        self.write(self.settings, json.dumps(original).encode())
+        setup.plan(["claude","codex"],hooks=True).apply()
+        current = json.loads(self.settings.read_bytes())
+        for event in ("SessionStart","Stop"):
+            listeners = [h for group in current["hooks"][event] for h in group["hooks"]
+                         if h.get("asyncRewake")]
+            self.assertEqual(len(listeners), 1)
+            self.assertEqual(listeners[0]["args"], [*setup.cmd[1:],"hook","--client","claude","--idle"])
+        self.assertNotIn("--idle", (self.home/".codex/hooks.json").read_text("utf-8"))
+        # A pre-upgrade profile has only Puente's synchronous entries.
+        for event in ("SessionStart","Stop"):
+            current["hooks"][event] = [g for g in current["hooks"][event] if
+                                       not g["hooks"][0].get("asyncRewake")]
+        self.write(self.settings, json.dumps(current).encode())
+        setup.plan(["claude"],hooks=True).apply()
+        self.assertFalse(setup.plan(["claude"],hooks=True).changes)
+        settings = json.loads(self.settings.read_bytes())
+        self.assertEqual(settings["hooks"]["Stop"][0], other)
+        self.assertEqual(len(settings["hooks"]["Stop"]), 2)
+        setup.plan([],remove=True).apply()
+        self.assertEqual(json.loads(self.settings.read_bytes()), original)
+
     def test_uninstall_preserves_other_changes_and_messages(self):
         self.plan().apply()
         self.write(self.base/"state/sentinel",b"mail")

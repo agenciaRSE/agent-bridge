@@ -63,7 +63,10 @@ def parser():
     add("tools","exportar el catálogo JSON de funciones para agentes con API")
     for k,desc in [("call","ejecutar una función de Puente recibida como JSON por stdin"),
                    ("mcp","iniciar el servidor local MCP por stdio"),("hook","recibir un evento de sesión")]:
-        add(k,desc).add_argument("--client",default=argparse.SUPPRESS,help="aplicación que invoca Puente")
+        command = add(k,desc)
+        command.add_argument("--client",default=argparse.SUPPRESS,help="aplicación que invoca Puente")
+        if k == "hook":
+            command.add_argument("--idle",action="store_true",help=argparse.SUPPRESS)
     return top
 
 
@@ -88,6 +91,8 @@ def present(data, machine=False):
         lines.append(f"{data['project']}   ·   {data['name']} {data['id']}   ·   {data['pending']} pendientes")
         for peer in data["peers"]:
             state = "activa" if peer["active"] else "inactiva"
+            if peer.get("listening"):
+                state = "a la escucha"
             lines.append(f"  {peer['id']}  {peer['name']}  ({peer['client']}, {state}, {date(peer['seen'])})")
         if not data["peers"]:
             lines.append("  Sin otras sesiones visibles. Usa «puente list --all» para ver inactivas.")
@@ -253,7 +258,7 @@ def main():
         if args.action == "run":
             return launch(args)
         if args.action == "hook":
-            hook(args.client or "agent")
+            return hook(args.client or "agent", idle=args.idle) or 0
         elif args.action == "mcp":
             from .mcp import serve
             serve(args.client or "mcp")

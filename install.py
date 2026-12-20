@@ -21,6 +21,7 @@ sys.path.insert(0,str(ROOT))
 sys.dont_write_bytecode = True
 from puente import __version__
 from puente.doctor import client_files
+from puente.idle import MAX_WAIT
 
 CLIENTS = ("agy","claude","codex","opencode","kimi","kimi-code","deepseek","deepseek-harness","warp","warp-cli")
 EVENTS = ("SessionStart","UserPromptSubmit","PostToolUse","SessionEnd")
@@ -246,11 +247,22 @@ class Installer:
         ensure(isinstance(hooks,dict),f"hooks no es un objeto en {path}")
         command = self._hook(client)
         changed = False
-        for event in EVENTS:
-            spec = {"hooks":[{"type":"command","command":command,"timeout":4}]}
+        handlers = [(event, {"type":"command","command":command,"timeout":4}) for event in EVENTS]
+        if client == "claude":
+            # A separate exec-form hook cannot block the regular startup notice.
+            listener = {"type":"command","command":self.python,
+                        "args":[*self.cmd[1:],"hook","--client","claude","--idle"],
+                        "asyncRewake":True,"timeout":MAX_WAIT+60}
+            handlers.extend((event,listener) for event in ("SessionStart","Stop"))
+        for event, handler in handlers:
+            spec = {"hooks":[handler]}
             entries = hooks.get(event,[])
             ensure(isinstance(entries,list),f"Formato de hook no reconocido en {path}")
-            owned = [g for g in entries if any(h.get("command")==command for h in g.get("hooks",[]))]
+            def matches(h):
+                if "args" in handler:
+                    return h.get("args")==handler["args"]
+                return h.get("command")==command
+            owned = [g for g in entries if any(matches(h) for h in g.get("hooks",[]))]
             if owned:
                 ensure(owned==[spec],f"El hook de Puente ha sido modificado en {path}")
                 if remove:

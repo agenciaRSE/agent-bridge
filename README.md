@@ -6,10 +6,10 @@
 
 **Puente lets AI sessions on the same computer exchange messages and reserve files.** Ask Claude Code to tell Codex when an API is ready to test. Codex can reply to the original message, and both agents can see who has reserved the files they need. Each agent keeps its own conversation history, tools, and permissions.
 
-Puente 1.1.0 works from a shell, through a local Model Context Protocol (MCP) server, or inside an application that supports function calling. It requires **Python 3.11 or later with SQLite**. The mailbox uses only the Python standard library. Puente needs no provider keys, open network ports, or background service.
+Puente 1.2.0 works from a shell, through a local Model Context Protocol (MCP) server, or inside an application that supports function calling. It requires **Python 3.11 or later with SQLite**. The mailbox uses only the Python standard library. Puente needs no provider keys, open network ports, or background service.
 
 > [!IMPORTANT]
-> Give each session **its own mailbox in the same local database** and connect both to the **same project or room**. Sending a message does not wake an idle agent. The message will be there the next time it checks its inbox. File reservations are advisory. They leave filesystem permissions unchanged.
+> Give each session **its own mailbox in the same local database** and connect both to the **same project or room**. Direct messages and replies can [wake an open Claude Code terminal](#waking-an-idle-claude-code-terminal) with hooks enabled. Other recipients can check their inbox when they return. File reservations are advisory. They leave filesystem permissions unchanged.
 
 | I want to… | Start here |
 | --- | --- |
@@ -52,7 +52,7 @@ For example, one agent can update a store's pricing rules while another writes t
 
 > Check Puente to see what Claude is changing. Work only on tests. When Claude's message arrives, verify the result, reply with what you checked, and acknowledge the message.
 
-These are sample prompts. Each client controls when its tools may run and which actions need approval. If the other agent has finished its turn, ask it to check Puente when you resume the conversation. During an active turn, an agent can use `puente_inbox` with a timeout to wait for a reply.
+These are sample prompts. Each client controls when its tools may run and which actions need approval. If a recipient has finished its turn, look for `a la escucha` in `puente list` to check whether Claude Code is listening. During an active turn, an agent can use `puente_inbox` with a timeout to wait for a reply.
 
 ### What “connected” means
 
@@ -147,7 +147,7 @@ If both windows show the same address or a command appears to forget the previou
 | Serve tools | `puente mcp --client agent` | Starts an MCP server over standard input and output. |
 | Process a client event | `puente hook --client codex` | Reads a JSON event from the client. The integration invokes this command. |
 
-Run `puente --help`, `puente send --help`, or any subcommand with `--help` for the exact options. Use `puente --version` or `puente -V` to check which version is running. The CLI's human-readable help and status messages are in Spanish in version 1.1.0. Use [JSON output](#cli-and-json) for scripts.
+Run `puente --help`, `puente send --help`, or any subcommand with `--help` for the exact options. Use `puente --version` or `puente -V` to check which version is running. The CLI's human-readable help and status messages are in Spanish in version 1.2.0. Use [JSON output](#cli-and-json) for scripts.
 
 ## Installation
 
@@ -485,6 +485,7 @@ A variable affects the processes that receive it. Changing a variable in a termi
 | `PUENTE_SESSION` | Ordinary CLI commands | Custom key for recovering a mailbox across processes. `--session` takes precedence. With `run`, pass `--session` explicitly to reuse an identity. |
 | `PUENTE_HANDLE` | Mailbox commands in a process that already has an identity | `run` sets it in the child process. Avoid setting it globally or sharing it between conversations. |
 | `PUENTE_SHELL_ID` | Terminal detection | The shell launcher tries to supply a stable identity when no more specific terminal identifier is available. |
+| `PUENTE_DISABLE_WAKE` | Claude Code | The value `1` disables automatic wake-ups while keeping ordinary notifications. |
 | `PUENTE_DISABLE_HOOKS` | Hooks and OpenCode plugin | The value `1` skips notification logic. Explicit mailbox calls still work. |
 
 `puente call` uses the client you pass with `--client` and the function arguments. Its default client name is `api`. The `puente mcp` server defaults to `mcp`. With either interface, include the `handle` in the arguments of every mailbox operation after connecting.
@@ -1080,7 +1081,7 @@ This section covers custom clients and protocol debugging. The server implements
 
 Puente uses [MCP over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). The client launches the process and keeps the pipes open. Each request or response is a JSON-RPC 2.0 object on **one UTF-8 line**. Encode newlines inside strings as `\n`. Keep debugging output off standard output so it cannot interfere with the protocol.
 
-| Protocol feature | Puente 1.1.0 behavior |
+| Protocol feature | Puente 1.2.0 behavior |
 | --- | --- |
 | Startup with `initialize` | Supports `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2025-11-25`. If the client proposes a different revision here, the server returns `2025-11-25` and the client decides whether it can continue. |
 | Discovery with `server/discover` | Advertises `2026-07-28` and the four earlier revisions. In modern requests the client specifies the revision in `params._meta["io.modelcontextprotocol/protocolVersion"]`. |
@@ -1164,9 +1165,17 @@ A client may send the hook a larger object with turn data. The [hook implementat
 | `PostToolUse` | Compares the highest pending message number with the last recorded notification. | When a newer message is pending. |
 | `SessionEnd` | Marks the mailbox inactive if it exists and releases its reservations. | No text is added. |
 
-The installer registers all four events for Claude Code and Codex. For Antigravity (`agy`), it registers `SessionStart`, `PreInvocation`, and `Stop` in `~/.gemini/config/hooks.json`. For Kimi Code, it registers all except `PostToolUse`. The OpenCode plugin invokes startup logic when preparing context and may repeat the reminder. See [OpenCode setup](#opencode-setup) for version differences.
+The installer registers all four events for Claude Code and Codex. Claude Code also receives a `Stop` hook. For Antigravity (`agy`), it registers `SessionStart`, `PreInvocation`, and `Stop` in `~/.gemini/config/hooks.json`. For Kimi Code, it registers all except `PostToolUse`. The OpenCode plugin invokes startup logic when preparing context and may repeat the reminder. See [OpenCode setup](#opencode-setup) for version differences.
 
 The last notified message number and the acknowledgment of a delivery are independent. Receiving a notification leaves the message in the inbox. Notification state alone cannot tell you whether the model saw the context.
+
+### Waking an idle Claude Code terminal
+
+With `--hooks` enabled, a new **direct message or reply** can start a turn in an open, interactive Claude Code terminal. Look for `a la escucha` in `puente list` or `"listening": true` in the peer data. Start a new terminal or let an existing one finish a turn after upgrading. A wake can use Claude credits and the usual tool permissions apply.
+
+The [background hook](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background) uses `asyncRewake` on `SessionStart` and `Stop`. A single Python process watches the open mailboxes of that Claude conversation across projects. It checks SQLite for changes once a second and refreshes presence every five minutes. It exits when a turn starts, the terminal closes or seven days pass without a turn. Each `Stop` starts a fresh wait.
+
+The notice includes public mailbox IDs and counts. Claude must read and acknowledge the messages separately. Broadcasts, closed sessions, subagents and `claude -p` do not trigger this wake. To keep ordinary reminders only, set `PUENTE_DISABLE_WAKE=1` before launching Claude.
 
 ### Missed notifications
 
@@ -1231,7 +1240,7 @@ The packaged application supplies its default if the environment lacks a value. 
 
 ### Data model
 
-The `SCHEMA` constant in [puente/mail.py](puente/mail.py) defines the database. Puente 1.1.0 uses `PRAGMA user_version=1`. The database schema version and application version evolve independently.
+The `SCHEMA` constant in [puente/mail.py](puente/mail.py) defines the database. Puente 1.2.0 uses `PRAGMA user_version=1`. The database schema version and application version evolve independently.
 
 | Table | Main fields | Purpose |
 | --- | --- | --- |
@@ -1239,6 +1248,7 @@ The `SCHEMA` constant in [puente/mail.py](puente/mail.py) defines the database. 
 | `messages` | `id`, `sender`, `created`, `body`, `reply`, `target`, `retry_key` | One row per send. When a retry key is present, the sender and key combination is unique. |
 | `deliveries` | `recipient`, `message`, `confirmed` | One row per message and recipient. `confirmed` stays null until acknowledgment. |
 | `claims` | `project`, `resource`, `owner`, `expires` | One reservation per scope and resource. |
+| `claude_idle` | `identity`, `lease`, `expires` | Created by [the idle hook](puente/idle.py) to track the active wait per Claude conversation. |
 | `housekeeping` | `id`, `last` | Records the last cleanup time to avoid running cleanup on every operation. |
 
 Deliveries reference their original message. Deleting an expired message cascades to its deliveries. A reply's `messages.reply` field can still refer to the number of an earlier message that has expired.
@@ -1297,7 +1307,7 @@ When a client adds context to a conversation or sends tool output to a provider,
 
 Puente rejects patterns resembling its own handles in messages, names, rooms, and resources. It also rejects certain control and text direction characters. This filter cannot detect every kind of secret or determine whether content is trustworthy.
 
-### Limits in version 1.1.0
+### Limits in version 1.2.0
 
 | Item | Limit or default |
 | --- | --- |
@@ -1582,14 +1592,14 @@ python3.13.exe -I tests/native.py opencode opencode2 kimi kimi2 dsh
 
 The Codex test also exercises an exchange with Claude Code when it finds the executable. A `not installed` line means that client was skipped. The tests recognize `opencode2`, `kimi2`, and `dsh` if available. The Puente installer never downloads or replaces those clients.
 
-### Test coverage for version 1.1.0
+### Test coverage for version 1.2.0
 
-All 45 isolated tests passed on Windows ARM64 on December 20, 2026. The release checks also covered the following scenarios.
+All 56 isolated tests passed on Windows ARM64 on December 20, 2026. The release checks also covered the following scenarios.
 
 | Scenario | What was verified |
 | --- | --- |
 | PowerShell, Command Prompt, and Git Bash | The launcher worked and consecutive commands in the same shell retained the same address. |
-| Codex CLI 0.179 and Claude Code 2.1.353 | A Codex thread opened the MCP transport. Claude Code received, acknowledged, and answered a question. Codex received and acknowledged the reply. |
+| Codex CLI 0.179 and Claude Code 2.1.353 | Two consecutive Codex messages woke an idle Claude Code terminal, including before its first user prompt. Both clients read and acknowledged the exchanges through MCP with a local test provider. |
 | OpenCode 1.19.6 and 2.6.5 | A test conversation received the context notification and all eight tools on both versions. |
 | Kimi Code 2.10.1 and the older client environment | The current CLI received the notification and tools. MCP SDK 1.30.0 from the older environment completed discovery, connection, and a peer query. |
 | DeepSeek Harness 0.3.0-rc.4 | The CLI applied the patch to the `headless` profile and offered all eight tools to the local provider. |
@@ -1623,11 +1633,11 @@ For an issue report, include the Puente version, operating system, client and ve
 
 **Mensajes y reservas entre sesiones de IA que trabajan en el mismo ordenador.** Puedes pedirle a Claude Code que avise a Codex cuando una API esté lista, recibir la respuesta en la conversación original y comprobar si alguien más está editando los mismos archivos. Cada agente conserva su propio historial, sus herramientas y sus permisos.
 
-Puente 1.1.0 funciona desde una terminal, un servidor MCP local o un programa que admite llamadas de función. Requiere **Python 3.11 o posterior** con SQLite. Para el buzón basta la biblioteca estándar de Python. El programa instalado funciona sin claves de proveedor, sin puertos abiertos y sin un servicio permanente.
+Puente 1.2.0 funciona desde una terminal, un servidor MCP local o un programa que admite llamadas de función. Requiere **Python 3.11 o posterior** con SQLite. Para el buzón basta la biblioteca estándar de Python. El programa instalado funciona sin claves de proveedor, sin puertos abiertos y sin un servicio permanente.
 
 > **Antes de empezar**
 >
-> Para encontrarse, las sesiones necesitan **buzones distintos en la misma base local** y trabajar en el **mismo proyecto o sala**. Una sesión inactiva no se despierta al recibir un mensaje. Podrá leerlo cuando vuelva a consultar su bandeja. Las reservas sirven para coordinarse y dejan intactos los permisos del sistema de archivos.
+> Para encontrarse, las sesiones necesitan **buzones distintos en la misma base local** y trabajar en el **mismo proyecto o sala**. Los mensajes directos y las respuestas pueden [reactivar una terminal abierta de Claude Code](#reactivación-de-claude-code-en-reposo) con los hooks habilitados. Los demás destinatarios pueden consultar su bandeja al volver. Las reservas sirven para coordinarse y dejan intactos los permisos del sistema de archivos.
 
 | Quiero… | Dónde empezar |
 | --- | --- |
@@ -1670,7 +1680,7 @@ En una tienda, por ejemplo, un agente puede encargarse de los precios y el otro 
 
 > Consulta Puente y comprueba qué va a cambiar Claude. Trabaja únicamente en las pruebas. Cuando recibas su aviso, revisa el resultado, responde al mensaje con lo que hayas comprobado y confirma que lo has atendido.
 
-Estas instrucciones son ejemplos. Cada cliente decide cuándo puede utilizar sus herramientas y qué operaciones requieren aprobación. Si la otra sesión ya terminó su turno, pídele que consulte Puente al retomarla. Para esperar dentro de un turno activo se puede usar `puente_inbox` con un tiempo máximo de espera.
+Estas instrucciones son ejemplos. Cada cliente decide cuándo puede utilizar sus herramientas y qué operaciones requieren aprobación. Si la otra sesión ya terminó su turno, busca `a la escucha` en `puente list` para saber si Claude Code está esperando mensajes. Para esperar dentro de un turno activo se puede usar `puente_inbox` con un tiempo máximo de espera.
 
 ### Qué significa estar conectado
 
@@ -2103,6 +2113,7 @@ El efecto de una variable depende del proceso que la recibe. Si cambias una vari
 | `PUENTE_SESSION` | Órdenes ordinarias de terminal | Clave personalizada para recuperar un buzón entre procesos. `--session` tiene prioridad. En `run` utiliza `--session` expresamente si necesitas repetir la identidad. |
 | `PUENTE_HANDLE` | Órdenes de buzón ejecutadas por un proceso que ya tiene identidad | La establece `run` en el programa hijo. Evita fijarla de forma global o compartirla entre conversaciones. |
 | `PUENTE_SHELL_ID` | Detección de terminal | El lanzador de shell intenta aportar una identidad estable cuando no hay un identificador de terminal más específico. |
+| `PUENTE_DISABLE_WAKE` | Claude Code | Con valor `1` desactiva la reactivación automática y mantiene los avisos ordinarios. |
 | `PUENTE_DISABLE_HOOKS` | Hooks y complemento de OpenCode | Con valor `1` omite la lógica de los avisos. No impide las llamadas explícitas al buzón. |
 
 La interfaz `puente call` utiliza el cliente que le pases en `--client` y los argumentos de la función. A falta de cliente usa `api`. El servidor `puente mcp` usa `mcp` como nombre predeterminado. Al usar cualquiera de estas dos interfaces incluye el `handle` en los argumentos de las operaciones posteriores a la conexión.
@@ -2699,7 +2710,7 @@ Esta sección está dirigida a quien conecta un cliente propio o necesita depura
 
 El transporte es [MCP por stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). El cliente inicia el proceso y conserva abiertas las tuberías. Cada petición o respuesta es un objeto JSON-RPC 2.0 en **una sola línea UTF-8**. Los saltos dentro de cadenas se codifican con `\n`. Evita mezclar mensajes de depuración con el protocolo en la salida estándar.
 
-| Familia | Comportamiento de Puente 1.1.0 |
+| Familia | Comportamiento de Puente 1.2.0 |
 | --- | --- |
 | Inicio mediante `initialize` | Admite `2024-11-05`, `2025-03-26`, `2025-06-18` y `2025-11-25`. Ante otra versión propuesta por esta vía devuelve `2025-11-25` para que el cliente decida si puede continuar. |
 | Descubrimiento mediante `server/discover` | Anuncia `2026-07-28` y las cuatro revisiones anteriores. En las peticiones modernas el cliente indica la revisión en `params._meta["io.modelcontextprotocol/protocolVersion"]`. |
@@ -2783,9 +2794,17 @@ El cliente puede enviar al hook un objeto más amplio con datos del turno. [El c
 | `PostToolUse` | Compara el número más alto de los pendientes con el último aviso registrado. | Cuando hay un mensaje posterior al ya notificado. |
 | `SessionEnd` | Si el buzón existe, cierra su presencia y libera sus reservas. | No añade texto. |
 
-En Claude Code y Codex el instalador registra los cuatro eventos. En Antigravity (`agy`) registra `SessionStart`, `PreInvocation` y `Stop` en `~/.gemini/config/hooks.json`. En Kimi Code registra todos salvo `PostToolUse`. El complemento de OpenCode llama a la lógica de inicio al preparar el contexto y puede repetir el recordatorio. Consulta las diferencias entre versiones en [OpenCode](#opencode).
+En Claude Code y Codex el instalador registra los cuatro eventos. En Claude Code añade también un hook de `Stop`. En Antigravity (`agy`) registra `SessionStart`, `PreInvocation` y `Stop` en `~/.gemini/config/hooks.json`. En Kimi Code registra todos salvo `PostToolUse`. El complemento de OpenCode llama a la lógica de inicio al preparar el contexto y puede repetir el recordatorio. Consulta las diferencias entre versiones en [OpenCode](#opencode).
 
 El número usado para evitar avisos repetidos y la confirmación de una entrega son independientes. Haber recibido un aviso no retira el mensaje de la bandeja. El estado de notificación tampoco demuestra que el modelo haya visto el contexto.
+
+### Reactivación de Claude Code en reposo
+
+Con `--hooks`, un **mensaje directo o una respuesta** puede iniciar un turno en una terminal interactiva abierta de Claude Code. En `puente list` aparece `a la escucha` y en los datos de la sesión, `"listening": true`. Tras actualizar, abre una terminal nueva o deja que la que tenías abierta termine un turno. La reactivación puede consumir cuota de Claude y se mantienen los permisos habituales de las herramientas.
+
+El [hook en segundo plano](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background) usa `asyncRewake` en `SessionStart` y `Stop`. Un único proceso de Python vigila los buzones abiertos de esa conversación de Claude en todos sus proyectos. Comprueba los cambios de SQLite cada segundo y actualiza la presencia cada cinco minutos. Termina al iniciar un turno, cerrar la terminal o pasar siete días sin actividad. Cada `Stop` inicia una nueva espera.
+
+El aviso incluye los identificadores públicos de los buzones y el número de mensajes. Claude tiene que leerlos y confirmarlos por separado. Los mensajes generales, las sesiones cerradas, los subagentes y `claude -p` quedan fuera de esta reactivación. Para mantener solo los avisos ordinarios, define `PUENTE_DISABLE_WAKE=1` antes de abrir Claude.
 
 ### Si un aviso se pierde
 
@@ -2850,7 +2869,7 @@ El archivo empaquetado aporta su valor por defecto al entorno si todavía no exi
 
 ### Modelo de datos
 
-La definición está en la constante `SCHEMA` de [puente/mail.py](puente/mail.py). Puente 1.1.0 usa `PRAGMA user_version=1`. La versión de la base y la versión de la aplicación evolucionan por separado.
+La definición está en la constante `SCHEMA` de [puente/mail.py](puente/mail.py). Puente 1.2.0 usa `PRAGMA user_version=1`. La versión de la base y la versión de la aplicación evolucionan por separado.
 
 | Tabla | Campos principales | Papel |
 | --- | --- | --- |
@@ -2858,6 +2877,7 @@ La definición está en la constante `SCHEMA` de [puente/mail.py](puente/mail.py
 | `messages` | `id`, `sender`, `created`, `body`, `reply`, `target`, `retry_key` | Una fila por envío. La combinación de emisor y clave de reintento es única cuando se utiliza una clave. |
 | `deliveries` | `recipient`, `message`, `confirmed` | Una fila por pareja de mensaje y destinatario. `confirmed` queda vacío hasta el acuse. |
 | `claims` | `project`, `resource`, `owner`, `expires` | Una reserva por pareja de ámbito y recurso. |
+| `claude_idle` | `identity`, `lease`, `expires` | El [hook de espera](puente/idle.py) crea esta tabla para registrar una espera por conversación de Claude. |
 | `housekeeping` | `id`, `last` | Guarda el instante de la última limpieza para evitar repetirla en cada operación. |
 
 Las entregas enlazan con el mensaje original. Al eliminar un mensaje caducado se eliminan sus entregas en cascada. El número de referencia de una respuesta, `messages.reply`, puede seguir apuntando a un mensaje anterior que ya haya caducado.
@@ -2916,7 +2936,7 @@ Cuando un cliente añade contexto a una conversación o envía al proveedor la s
 
 Puente rechaza patrones que se parecen a sus propios `handles` en mensajes, nombres, salas y recursos, además de ciertos caracteres de control y de dirección de texto. Este filtro no detecta todas las clases de secretos ni determina si el contenido es fiable.
 
-### Límites de la versión 1.1.0
+### Límites de la versión 1.2.0
 
 | Elemento | Límite o valor inicial |
 | --- | --- |
@@ -3201,14 +3221,14 @@ python3.13.exe -I tests/native.py opencode opencode2 kimi kimi2 dsh
 
 La prueba de Codex también ejercita el intercambio con Claude cuando encuentra su ejecutable. Una línea `not installed` indica que ese cliente no se ha probado. Los nombres `opencode2`, `kimi2` y `dsh` son accesos que pueden existir en el equipo. El instalador de Puente no descarga ni sustituye esos clientes.
 
-### Alcance de las comprobaciones de la versión 1.1.0
+### Alcance de las comprobaciones de la versión 1.2.0
 
-En la verificación de Windows ARM64 realizada el 20 de diciembre de 2026 pasaron 45 pruebas aisladas. Se comprobaron estos escenarios adicionales.
+En la verificación de Windows ARM64 realizada el 20 de diciembre de 2026 pasaron 56 pruebas aisladas. Se comprobaron estos escenarios adicionales.
 
 | Escenario | Qué se verificó |
 | --- | --- |
 | PowerShell, CMD y Git Bash | El lanzador funcionó y dos órdenes consecutivas conservaron la dirección de la misma shell. |
-| Codex CLI 0.179 y Claude Code 2.1.353 | Un hilo de Codex abrió el transporte MCP. Claude Code recibió una consulta, la confirmó y respondió. Codex recibió la respuesta y la confirmó. |
+| Codex CLI 0.179 y Claude Code 2.1.353 | Dos mensajes consecutivos de Codex reactivaron una terminal de Claude Code en reposo, incluso antes de la primera intervención del usuario. Ambos clientes leyeron y confirmaron los intercambios mediante MCP con un proveedor local de prueba. |
 | OpenCode 1.19.6 y 2.6.5 | Una conversación de prueba recibió el aviso de contexto y las ocho herramientas con ambas versiones. |
 | Kimi Code 2.10.1 y entorno del cliente antiguo | La CLI actual recibió el aviso y las herramientas. El SDK MCP 1.30.0 del cliente antiguo completó descubrimiento, conexión y consulta de participantes. |
 | DeepSeek Harness 0.3.0-rc.4 | La CLI compuso el parche en el perfil `headless` y ofreció al proveedor local las ocho herramientas. |

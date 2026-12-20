@@ -55,6 +55,10 @@ def public(value):
     return value
 
 
+def identity_key(native):
+    return hashlib.sha256(string(native, "sesión", 512).encode()).hexdigest()
+
+
 def label(value, field="nombre"):
     name = unicodedata.normalize("NFC", string(value, field, 63).strip())
     check(NAME.fullmatch(name), f"{field} debe empezar por una letra, número o guion bajo.")
@@ -202,7 +206,7 @@ class Mail:
 
     def connect(self, project, client, native, name=None, *, event=None):
         client = label(client, "cliente").casefold()
-        identity = hashlib.sha256(string(native, "sesión", 512).encode()).hexdigest()
+        identity = identity_key(native)
         if name is not None:
             name = label(name)
         if event in ("PostToolUse", "UserPromptSubmit") and self.path.exists():
@@ -254,9 +258,16 @@ class Mail:
                 (me["project"], me["id"], all, now-ACTIVE)).fetchall()
             claims = db.execute("""SELECT resource,owner,expires FROM claims WHERE project=?
                 AND expires>? ORDER BY resource LIMIT 201""", (me["project"], now)).fetchall()
+            peers = [self._public(p, now) for p in rows[:200]]
+            if any(p["client"]=="claude" for p in peers):
+                from .idle import listeners
+                waiting = listeners(db, me["project"], now)
+                for p in peers:
+                    if p["client"]=="claude":
+                        p["listening"] = p["id"] in waiting
             return {"id": me["id"], "name": me["name"], "project": me["project"],
                     "pending": self._counts(db, me["id"], now)["pending"],
-                    "peers": [self._public(p, now) for p in rows[:200]],
+                    "peers": peers,
                     "claims": [dict(p) for p in claims[:200]],
                     "more": len(rows) > 200 or len(claims) > 200}
 

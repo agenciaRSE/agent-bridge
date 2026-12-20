@@ -11,6 +11,7 @@ import threading
 
 
 def exchange(temp, binary, env, command, api, box):
+    from install import Installer, Plan
     topic = "test_" + secrets.token_hex(12)
     auth = "local-" + secrets.token_hex(24)
     prefix = "mcp__puente__puente_"
@@ -114,14 +115,11 @@ def exchange(temp, binary, env, command, api, box):
             self.wfile.write(content)
 
     settings = temp/"test-settings.json"
-    hook = command[:-3]+["hook","--client","claude"]
-    if os.name=="nt":
-        cmd = subprocess.list2cmdline(hook)
-    else:
-        import shlex
-        cmd = shlex.join(hook)
-    settings.write_text(json.dumps({"hooks":{e:[{"hooks":[{"type":"command","command":cmd}]}]
-                        for e in ("SessionStart","PostToolUse","SessionEnd")}}),encoding="utf-8")
+    setup = Installer(temp,temp/"Local")
+    setup.cmd = command[:-3]
+    plan = Plan(setup.base)
+    setup._hooks(plan,settings,"claude",False)
+    plan.apply()
     config = temp/"test-mcp.json"
     config.write_text(json.dumps({"mcpServers":{"puente":{"command":command[0],"args":command[1:],
         "env":{"PUENTE_HOME":str(temp/"mail")}}}}),encoding="utf-8")
@@ -141,6 +139,8 @@ def exchange(temp, binary, env, command, api, box):
             server.shutdown()
             thread.join(3)
     print("  Claude <-> Codex",proc.returncode,"steps",test["step"],"roundtrip",bool(test.get("passed")))
+    if proc.returncode:
+        test.setdefault("failed", "Claude did not exit cleanly")
     if "failed" in test:
         debug = temp/"fixture-debug.log"
         if debug.exists():
