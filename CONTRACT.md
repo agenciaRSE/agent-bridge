@@ -1,4 +1,4 @@
-# Puente 1.0
+# Puente 1.1
 
 A session has a stable address, a display name and a project. Clients on one computer use a local mailbox through a command or MCP over standard input and output. No HTTP listener or provider account is required.
 

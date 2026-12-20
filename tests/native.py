@@ -1,4 +1,5 @@
 """Native client tests. Temporary profiles and a local deterministic test double. No model or login."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +77,9 @@ def claude(temp,binary):
 
 
 def opencode(temp,binary):
+    rc,version=invoke(temp,[binary,"--version"])
+    if not rc and re.search(r"\bv?2\.\d+\.\d+",version):
+        return opencode2(temp,binary)
     passed = []
     for mode in ("classic","nested"):
         path = temp/mode
@@ -90,10 +95,27 @@ def opencode(temp,binary):
     if passed:
         folder = temp/"e2e"
         folder.mkdir()
-        sys.path.insert(0,str(ROOT/"tests"))
-        from loopback import opencode_context
-        opencode_context(folder,binary,clean_env(folder),Installer(folder,folder/"AppData/Local"))
-    return bool(passed)
+        return provider(folder,binary,"opencode")
+    return False
+
+
+def provider(temp,binary,client):
+    sys.path.insert(0,str(ROOT/"tests"))
+    from loopback import provider_context
+    setup=Installer(temp,temp/"AppData/Local")
+    return provider_context(temp,binary,clean_env(temp),setup,client)
+
+
+def opencode2(temp,binary):
+    return provider(temp,binary,"opencode2")
+
+
+def kimi2(temp,binary):
+    return provider(temp,binary,"kimi-code")
+
+
+def dsh(temp,binary):
+    return provider(temp,binary,"deepseek-harness")
 
 
 class CodexRPC:
@@ -252,19 +274,39 @@ def shells(temp,python):
     return True
 
 
+@contextmanager
+def temporary_profile():
+    profile=tempfile.TemporaryDirectory(prefix="Puente native ")
+    try:
+        yield profile.name
+    finally:
+        # Electron can release its native addon cache just after the CLI child exits.
+        deadline=time.monotonic()+8
+        while True:
+            try:
+                profile.cleanup()
+                break
+            except OSError as exc:
+                if getattr(exc,"winerror",None) not in (5,32,145) or time.monotonic()>=deadline:
+                    raise
+                time.sleep(0.2)
+
+
 def run():
     global APP
     passed = True
     targets = [(shells,PYTHON),(claude,shutil.which("claude")),(codex,shutil.which("codex")),
                (opencode,shutil.which("opencode.cmd" if os.name=="nt" else "opencode")),
-               (kimi, KIMI_PY if KIMI_PY.is_file() else None)]
+               (opencode2,shutil.which("opencode2")),
+               (kimi, KIMI_PY if KIMI_PY.is_file() else None),
+               (kimi2,shutil.which("kimi2")),(dsh,shutil.which("dsh"))]
     for fn,binary in targets:
         if len(sys.argv)>1 and fn.__name__ not in sys.argv[1:]:
             continue
         if not binary:
             print(fn.__name__,"not installed")
             continue
-        with tempfile.TemporaryDirectory(prefix="Puente native ") as tmp:
+        with temporary_profile() as tmp:
             try:
                 APP = Path(tmp)/"puente.pyz"
                 APP.write_bytes(archive(Path(tmp)/"mail"))
@@ -277,7 +319,7 @@ def run():
 
 
 if __name__=="__main__":
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8",line_buffering=True)
     if sys.argv[1:]==["sdk"]:
         import asyncio
         asyncio.run(sdk())

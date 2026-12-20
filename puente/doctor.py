@@ -19,6 +19,7 @@ def client_files(home,local,windows):
         "codex": home/".codex/config.toml",
         "opencode": home/".config/opencode/opencode.json",
         "deepseek": home/".deepseek/mcp.json",
+        "deepseek-harness": home/".dsh/cordis.patch.yml",
         "kimi": home/".kimi/mcp.json",
         "kimi-code": home/".kimi-code/mcp.json",
         "warp": home/".warp/.mcp.json",
@@ -30,6 +31,11 @@ def configured(path,client,app):
     if client == "opencode" and not path.exists():
         path = path.with_suffix(".jsonc")
     text = path.read_text("utf-8-sig")
+    if client == "deepseek-harness":
+        sample = app.with_name("deepseek-harness.yaml").read_text("utf-8")
+        return (sample.startswith("- insert:\n    - id: mcp-puente\n") and text.count(sample)==1
+                and app.is_file() and json.dumps(app.as_posix()) in sample
+                and json.dumps(str(home_dir())) in sample and json.dumps(Path(sys.executable).as_posix()) in sample)
     if client == "codex":
         cfg = tomllib.loads(text)["mcp_servers"]["puente"]
         if not cfg.get("enabled",True):

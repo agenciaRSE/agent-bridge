@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 from puente import __version__
 from puente.doctor import client_files
 
-CLIENTS = ("claude","codex","opencode","kimi","kimi-code","deepseek","warp","warp-cli")
+CLIENTS = ("claude","codex","opencode","kimi","kimi-code","deepseek","deepseek-harness","warp","warp-cli")
 EVENTS = ("SessionStart","UserPromptSubmit","PostToolUse","SessionEnd")
 RULES = """## Coordinación local con Puente
 
@@ -329,12 +329,9 @@ fi
         payload(self.bin/"puente",shim+'exec '+shlex.join(self.cmd)+' "$@"\n')
         if self.windows:
             payload(self.bin/"puente.cmd","@echo off\r\n"+subprocess.list2cmdline(self.cmd)+" %*\r\n")
-        cfg = self._config("deepseek")
-        payload(self.app/"deepseek-harness.yaml",
-                "- id: mcp-puente\n  name: '@deepseek-ai/dsh-mcp-client'\n  config:\n"
-                "    serverName: puente\n    transport: stdio\n    command: "+json.dumps(cfg["command"])+
-                "\n    args: "+json.dumps(cfg["args"])+"\n    env: "+json.dumps(cfg["env"])+"\n")
+        payload(self.app/"deepseek-harness.yaml",self._harness_patch())
         payload(self.app/"mcp.json",as_json({"mcpServers":{"puente":self._config("agent")}}))
+        payload(self.app/"oz.json",as_json({"puente":self._config("oz")}))
         payload(self.app/"LEEME.md",(ROOT/"README.md").read_bytes() if (ROOT/"README.md").is_file() else None)
         digests = {}
         for path,content in contents.items():
@@ -348,6 +345,33 @@ fi
                 plan.change(path,previous,content)
                 digests[path.name]=sha(content)
         return digests
+
+    def _harness_patch(self):
+        # Cordis overlay files target existing IDs by default. A new plugin needs an insert list.
+        cfg = self._config("deepseek")
+        return ("- insert:\n"
+                "    - id: mcp-puente\n"
+                "      name: '@deepseek-ai/dsh-mcp-client'\n"
+                "      config:\n"
+                "        serverName: puente\n"
+                "        transport: stdio\n"
+                "        command: "+json.dumps(cfg["command"])+"\n"
+                "        args: "+json.dumps(cfg["args"])+"\n"
+                "        env: "+json.dumps(cfg["env"])+"\n")
+
+    def _harness(self,plan,path,remove):
+        before = read(path)
+        # Never parse/evaluate a profile's !!js bindings. Append to a block-style list only.
+        if not remove:
+            raw = (before or b"").decode("utf-8-sig")
+            other = tagged(before,self._harness_patch(),path,True) or b""
+            lines = [line for line in raw.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+            ensure(all(line.startswith((" ","- ")) for line in lines)
+                   and (not lines or lines[0].startswith("- ")),f"Se esperaba una lista YAML en {path}")
+            ensure(not re.search(rb"""mcp-puente|serverName['"]?\s*:\s*['"]?puente\b""",other),
+                   f"Puente ya está definido fuera de su bloque en {path}")
+        after = tagged(before,self._harness_patch(),path,remove)
+        plan.change(path,before,after or None)
 
     def _codex(self,plan,remove):
         path = self.home/".codex/config.toml"
@@ -385,6 +409,8 @@ fi
                     self._hooks(plan,self.home/".claude/settings.json","claude",remove)
             elif client=="codex":
                 self._codex(plan,remove)
+            elif client=="deepseek-harness":
+                self._harness(plan,paths[client],remove)
                 if hooks:
                     self._hooks(plan,self.home/".codex/hooks.json","codex",remove)
             else:

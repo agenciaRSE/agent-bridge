@@ -152,6 +152,18 @@ class MailTest(unittest.TestCase):
         self.db.leave(b)
         self.assertFalse(self.db.peers(a)["claims"])
 
+    def test_private_handles_stay_out_of_public_fields(self):
+        handle=self.a["handle"]
+        with self.assertRaises(Error):
+            self.join("codex","user",name=handle)
+        with self.assertRaises(Error):
+            self.db.reserve(handle,["file/"+handle])
+        with self.assertRaises(Error):
+            scope(room=handle)
+        with self.assertRaises(Error):
+            self.db.send(handle,"aviso-"+handle+"-fin",to="codex")
+        self.assertNotIn(handle,json.dumps(self.db.peers(self.b["handle"])))
+
     def test_private_handle_is_not_message_content(self):
         with self.assertRaises(Error):
             self.db.send(self.b["handle"], "No reenviar " + self.b["handle"], to="claude")

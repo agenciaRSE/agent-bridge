@@ -212,6 +212,48 @@ console.log(JSON.stringify({env:shell.env,context:output.system}))
         self.plan(remove=True).apply()
         self.assertFalse(plugin.exists())
 
+    def test_harness_inserts_new_plugin_and_roundtrips_existing_profile(self):
+        path = self.home/".dsh/cordis.patch.yml"
+        before = b"# existing patch\r\n- id: existing\r\n  name: unchanged\r\n"
+        self.write(path,before)
+        self.plan().apply()
+        raw = path.read_bytes()
+        self.assertTrue(raw.startswith(before))
+        self.assertEqual(raw.count(b"- insert:"),1)
+        self.assertIn(b"    - id: mcp-puente\r\n",raw)
+        self.assertIn(b"serverName: puente",raw)
+        self.assertNotIn(b"\n",raw.replace(b"\r\n",b""))
+        sample = self.base/"app/deepseek-harness.yaml"
+        self.assertIn(sample.read_text("utf-8"),path.read_text("utf-8"))
+        self.assertFalse(self.plan().changes)
+        later = b"- id: new\r\n  name: other\r\n"
+        self.write(path,raw+later)
+        self.plan(remove=True).apply()
+        self.assertEqual(path.read_bytes(),before+later)
+
+    def test_harness_rejects_unmanaged_entries_and_unsupported_yaml(self):
+        path = self.home/".dsh/cordis.patch.yml"
+        for text in ("- id: mcp-puente\n  name: mine\n",
+                     "- insert:\n    - id: other\n      config:\n        serverName: 'puente'\n",
+                     "other: 3\n","---\n[]\n","- id: first\n...\n"):
+            with self.subTest(text=text):
+                self.write(path,text.encode())
+                with self.assertRaises(Conflict):
+                    self.plan()
+                self.assertEqual(path.read_text("utf-8"),text)
+                self.assertFalse(self.base.exists())
+
+    def test_harness_install_uninstall_preserves_empty_file_and_undoes_new_one(self):
+        path = self.home/".dsh/cordis.patch.yml"
+        self.plan().apply()
+        self.assertTrue(path.is_file())
+        self.plan(remove=True).apply()
+        self.assertFalse(path.exists())
+        self.write(path,b"# empty here\n")
+        self.plan().apply()
+        self.plan(remove=True).apply()
+        self.assertEqual(path.read_bytes(),b"# empty here\n")
+
     def test_partial_install(self):
         self.setup().plan(["codex"],hooks=False,rules=False).apply()
         self.assertFalse((self.home/".codex/hooks.json").exists())

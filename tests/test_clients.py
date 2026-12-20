@@ -18,8 +18,8 @@ MODERN = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
 
 
 class Pipe:
-    def __init__(self, client, env, cwd):
-        self.proc = subprocess.Popen([*PYTHON, "mcp", "--client", client],
+    def __init__(self, client, env, cwd, argv=None):
+        self.proc = subprocess.Popen(argv or [*PYTHON, "mcp", "--client", client],
             text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=env, cwd=cwd)
         self.reader = ThreadPoolExecutor(1)
@@ -219,6 +219,60 @@ class ClientsTest(unittest.TestCase):
         api.proc.stdin.flush()
         self.assertEqual(api.read()["error"]["code"], -32700)
         self.assertEqual(api.request("ping")["result"],{})
+
+    def test_installed_warp_oz_kimi_and_deepseek_configs_work_together(self):
+        from install import Installer
+        home = self.cwd / "profile"
+        local = home/"Local"
+        installer = Installer(home,local,windows=True)
+        installer.plan(["warp","warp-cli","deepseek","kimi","kimi-code"]).apply()
+        configs = []
+        for config in (home/".warp/.mcp.json",local/"warp/Warp/config/cli/.mcp.json",
+                       home/".deepseek/mcp.json",home/".kimi/mcp.json",home/".kimi-code/mcp.json"):
+            configs.append(json.loads(config.read_bytes())["mcpServers"]["puente"])
+        # The local Oz --mcp option consumes a name-to-server map with no outer mcpServers key.
+        configs.append(json.loads((installer.app/"oz.json").read_bytes())["puente"])
+        joined = []
+        for index,cfg in enumerate(configs):
+            self.assertEqual(cfg["env"],installer.env)
+            api=Pipe(None,self.env | cfg["env"],self.cwd,argv=[cfg["command"],*cfg["args"]])
+            self.addCleanup(api.close)
+            api.request("initialize",protocolVersion="2025-11-25",
+                        clientInfo={"name":"fixture","version":"1"},capabilities={})
+            api.write({"jsonrpc":"2.0","method":"notifications/initialized"})
+            self.assertEqual(len(api.request("tools/list")["result"]["tools"]),8)
+            box=api.tool("connect",cwd=str(self.cwd),name=f"terminal{index}")
+            joined.append((api,box))
+        self.assertEqual([box["client"] for _,box in joined],
+                         ["warp","warp-cli","deepseek","kimi","kimi","oz"])
+        leader,me=joined[0]
+        msg=leader.tool("send",handle=me["handle"],to="*",text="edición terminada")
+        self.assertEqual(len(set(msg["recipients"])),5)
+        for api,box in joined[1:]:
+            messages=api.tool("inbox",handle=box["handle"])["messages"]
+            self.assertEqual([(m["from"],m["text"]) for m in messages],[(me["id"],"edición terminada")])
+            api.tool("ack",handle=box["handle"],ids=[msg["id"]])
+        self.assertEqual(leader.tool("receipt",handle=me["handle"],id=msg["id"])["pending"],0)
+
+    def test_windows_run_finds_command_shims_by_name_without_interpreting_arguments(self):
+        if os.name!="nt":
+            return
+        bin_dir = self.cwd/"client bin"
+        bin_dir.mkdir()
+        (bin_dir/"sample-agent.cmd").write_text(
+            "@echo off\nif not defined PUENTE_HANDLE exit /b 92\n"
+            "echo sample-%~1\nexit /b 23\n", encoding="ascii")
+        env = self.env | {"PATH":str(bin_dir)+os.pathsep+self.env["PATH"]}
+        def run(arg):
+            return subprocess.run([*PYTHON,"run","--","sample-agent",arg],
+                cwd=self.cwd,env=env,capture_output=True,encoding="utf-8",timeout=10)
+        value=run("one two")
+        self.assertEqual(value.returncode,23,value.stderr)
+        self.assertIn("sample-one two",value.stdout)
+        for arg in ("x&echo","%SYSTEMROOT%","abc^def",'x"y'):
+            blocked=run(arg)
+            self.assertEqual(blocked.returncode,2)
+            self.assertNotIn("sample-",blocked.stdout)
 
     def test_generic_program_keeps_identity_in_fresh_shells_and_propagates_exit(self):
         helper = self.cwd / "generic_tool.py"

@@ -205,6 +205,9 @@ def launch(args):
     parts = args.program[1:] if args.program[:1]==["--"] else args.program
     check(parts and parts[0],"Indica un programa después de --.")
     check(not args.json,"run conecta directamente la terminal del programa.")
+    if os.name == "nt":
+        from .windows import launcher
+        parts = launcher(parts)
     db = Mail()
     client = args.client or Path(parts[0]).stem or "terminal"
     session = args.session or secrets.token_urlsafe(24)

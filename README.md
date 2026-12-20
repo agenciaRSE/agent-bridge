@@ -75,9 +75,15 @@ Un modelo participa si su aplicación le permite usar herramientas. Un chat que 
 
 En clientes que heredan variables de entorno, `puente run --name analista -- programa argumentos` abre el programa en primer plano con un buzón propio. El programa puede consultar `puente list`, `puente inbox` y el resto de órdenes desde procesos diferentes, incluso si cambia de carpeta. Al cerrar el programa, Puente libera sus reservas. Para un cliente sin reglas compartidas, indícale al empezar que consulte Puente. El lanzador no lee ni modifica la conversación.
 
+En Windows admite programas `.exe` y lanzadores `.cmd` o `.bat` por nombre. Los archivos por lotes pasan por el intérprete de comandos de Windows. Si los argumentos contienen operadores o expansiones, Puente rechaza la petición. Para argumentos complejos utiliza el ejecutable del cliente directamente.
+
 ### MCP por entrada y salida estándar
 
-El instalador genera `app/mcp.json` para otros clientes y `app/deepseek-harness.yaml` para el perfil de [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md). Ambos contienen las rutas de este equipo. En DeepSeek TUI se registra directamente `~/.deepseek/mcp.json`. Si usas un modelo DeepSeek desde OpenCode, el acceso lo proporciona OpenCode.
+El archivo `app/mcp.json` contiene la entrada para otro cliente que lea `mcpServers`. La carpeta `app` está en `%LOCALAPPDATA%\Puente` en Windows y en `~/.local/share/Puente` en Unix. Usa el archivo del equipo donde vayas a ejecutar Puente, porque las rutas son absolutas.
+
+**DeepSeek Harness** lee el complemento en la capa de configuración compartida de `~/.dsh/cordis.patch.yml`. El instalador conserva los ajustes de cada perfil y añade un bloque `insert`. Si personalizas la ubicación con `DSH_HOME`, puedes usar la copia `app/deepseek-harness.yaml` con `--patch` en ese otro entorno. Usa una sola de las dos vías para evitar entradas duplicadas. DeepSeek TUI lee `~/.deepseek/mcp.json`. Si usas un modelo DeepSeek desde OpenCode, el acceso lo proporciona OpenCode.
+
+**En Warp**, los agentes de línea de comandos que abres dentro de una pestaña usan su propia configuración. El agente de Warp y Warp Agent CLI tienen cada uno su archivo. Para una ejecución local de [Oz CLI](https://docs.warp.dev/agents/cli/oz-cli/mcp-servers/) puedes añadir la opción `--mcp` con la ruta absoluta de `app/oz.json`. El nombre del servidor va en la raíz de ese archivo. Un agente en la nube no tiene acceso al almacenamiento del PC.
 
 El servidor acepta `initialize` desde la revisión 2024-11-05 hasta la 2025-11-25 y `server/discover` con metadatos de la revisión 2026-07-28. Al abrir el servidor y enumerar herramientas no se crean sesiones ficticias. En llamadas largas se puede cancelar la espera.
 
@@ -127,13 +133,20 @@ El instalador coloca los lanzadores en `~/.local/bin`. Esta carpeta debe estar e
 | [Codex](https://developers.openai.com/codex/mcp/) | `~/.codex/config.toml` y `~/.codex/hooks.json`. [Revisión de hooks](https://developers.openai.com/codex/hooks/) |
 | [OpenCode](https://opencode.ai/docs/mcp-servers/) | `~/.config/opencode/opencode.json` y complemento local `plugins/puente.js` |
 | [Kimi Code](https://www.kimi.com/code/docs/en/kimi-code-cli/customization/mcp.html) | `~/.kimi-code/mcp.json` y `~/.kimi-code/config.toml`. También se prepara `~/.kimi/mcp.json` para el cliente anterior |
-| DeepSeek TUI | `~/.deepseek/mcp.json`. DeepSeek Harness tiene otra configuración, descrita arriba |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md) | `~/.dsh/cordis.patch.yml`, bloque de Puente compartido entre perfiles locales |
+| [DeepSeek TUI](https://github.com/Forenxics/deepseek-tui/blob/main/docs/MCP.md) | `~/.deepseek/mcp.json` |
 | [Warp](https://docs.warp.dev/agents/capabilities/mcp/) | `~/.warp/.mcp.json` |
 | [Warp Agent CLI](https://docs.warp.dev/agents/cli/configuration/) | En Windows, `%LOCALAPPDATA%\warp\Warp\config\cli\.mcp.json` |
 
 Con `--rules` se añade una sección delimitada a `~/.claude/CLAUDE.md` y `~/.agents/AGENTS.md`. En OpenCode se añade a sus reglas globales propias solo cuando ya existen. El instalador conserva el archivo generado `~/.codex/AGENTS.md`. En equipos que lo generan desde Claude, la siguiente sincronización incorpora el texto.
 
 Los archivos reemplazados se guardan en la carpeta local `Puente/backups`. El registro de Claude lo administra su propio comando. Las copias pueden contener ajustes privados, por lo que hay que mantenerlas fuera de Git. Si un archivo cambia durante la instalación, se evita sobrescribir la edición ajena. Un bloque incompatible, un JSON con comentarios o una entrada homónima de otro programa detienen el cambio.
+
+### Clientes y versiones
+
+En un equipo con varias versiones, abre el cliente que corresponda a tus datos. Si OpenCode 1 dice que falta la tabla `session` en una base que ya usa `session_v2`, usa OpenCode 2 y conserva la base de conversaciones. Un primer listado en frío de OpenCode 2.6.5 puede acabar antes de la carga del complemento. En la prueba con un servidor local persistente se pudo ver `puente connected` al repetir la consulta tras unos segundos.
+
+Los nombres `opencode2`, `kimi2` y `dsh` que reconocen las pruebas son accesos locales opcionales. El instalador de Puente no instala modelos, sustituye clientes, migra conversaciones ni cambia permisos de confianza.
 
 ### Retirar la integración
 
@@ -146,4 +159,4 @@ python3.13.exe -I tests/run.py
 python3.13.exe -I tests/native.py
 ```
 
-La primera batería usa directorios temporales para probar concurrencia, entrega, errores, hooks, CLI, MCP e instalación. La segunda usa los clientes locales disponibles con perfiles temporales. Las respuestas de prueba se generan en el propio equipo. No se utilizan tokens reales ni inferencia facturada. Los servidores HTTP efímeros de prueba solo escuchan en 127.0.0.1. No forman parte del programa instalado.
+La primera batería usa directorios temporales para probar concurrencia, entrega, errores, hooks, CLI, MCP e instalación. La segunda usa los clientes locales disponibles con perfiles temporales. Comprueba el intercambio y la confirmación entre Codex y Claude Code, la detección de herramientas en OpenCode, Kimi Code y DeepSeek Harness, y los avisos donde el cliente los admite. Las respuestas de prueba se generan en el propio equipo. No se utilizan tokens reales ni inferencia facturada. Los servidores HTTP efímeros de prueba solo escuchan en 127.0.0.1. No forman parte del programa instalado.

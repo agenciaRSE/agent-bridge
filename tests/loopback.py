@@ -1,8 +1,4 @@
-"""Deterministic local Messages API test double for the Claude Code <-> Codex test.
-
-Never uses a model, a credential or a real conversation. Only the ephemeral
-Claude client and its private test server are enabled. Nothing is forwarded.
-"""
+"""Local protocol fixtures for client tests. No real credentials or conversations."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -159,8 +155,68 @@ def exchange(temp, binary, env, command, api, box):
         raise AssertionError(safe[:350])
 
 
-def opencode_context(temp, binary, env, installer):
-    """Drive OpenCode against a local Chat Completions test double, with no tool execution."""
+def fixture_command(client, temp, binary, env, endpoint, auth):
+    """Configure only the local test endpoint in a fresh, credential-free client profile."""
+    if client == "kimi-code":
+        env["KIMI_CODE_HOME"]=str(temp/".kimi-code")
+        env["PUENTE_TEST_KEY"]=auth
+        path=temp/".kimi-code/config.toml"
+        settings=('default_model = "fixture"\n[providers.puentetest]\ntype = "openai"\n'
+                  'api_key_env = "PUENTE_TEST_KEY"\nbase_url = "'+endpoint+'"\n'
+                  '[models.fixture]\nprovider = "puentetest"\nmodel = "fixture"\nmax_context_size = 128000\n')
+        path.write_text(settings + path.read_text("utf-8"),encoding="utf-8")
+        return [binary,"--model","fixture","-p","fixture"]
+    if client == "deepseek-harness":
+        env["DSH_HOME"]=str(temp/".dsh")
+        env["PUENTE_TEST_KEY"]=auth
+        path=temp/".dsh/cordis.patch.yml"
+        local_model="""- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: puentetest
+    model: fixture
+- insert:
+    - id: llm-pi-ai-puentetest
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: puentetest
+        displayName: Fixture
+        apiKeyEnv: PUENTE_TEST_KEY
+        api: openai-completions
+        baseURL: """+endpoint+"""
+        models:
+          - id: fixture
+"""
+        path.write_text(path.read_text("utf-8")+local_model,encoding="utf-8")
+        command=[binary,"--profile","headless"]
+        probe=subprocess.run([*command,"--dump-config"],cwd=temp/"work",env=env,input="",text=True,
+                             encoding="utf-8",errors="replace",capture_output=True,timeout=35)
+        assert not probe.returncode and endpoint in probe.stdout and "model: fixture" in probe.stdout
+        assert re.search(r"- id: agent-default-model.{1,140}?provider: puentetest",probe.stdout,flags=re.S)
+        assert probe.stdout.count("mcp-puente")==1 and "@deepseek-ai/dsh-mcp-client" in probe.stdout
+        return [*command,"--json","fixture"]
+    path = temp/".config/opencode/opencode.json"
+    cfg=json.loads(path.read_bytes())
+    common={"name":"Puente test","models":{"fixture":{"name":"fixture"}}}
+    command=[binary,"run","--print-logs","--model","puentetest/fixture","--format","json"]
+    if client=="opencode2":
+        # A cold v2 "mcp list --standalone" can return before the plugins finish loading.
+        # A real run waits for the tools and validates what the conversation actually receives.
+        env["PUENTE_TEST_KEY"]=auth
+        env.pop("OPENCODE_DISABLE_DEFAULT_PLUGINS",None)
+        cfg["providers"]={"puentetest":common | {"package":"@opencode/ai/providers/openai-compatible",
+            "settings":{"baseURL":endpoint},"env":["PUENTE_TEST_KEY"]}}
+        command+=["--standalone","--title","Puente"]
+    else:
+        cfg["enabled_providers"] = ["puentetest"]
+        cfg["provider"] = {"puentetest":common | {"npm":"@ai-sdk/openai-compatible",
+            "options":{"baseURL":endpoint,"apiKey":auth}}}
+    path.write_text(json.dumps(cfg),encoding="utf-8")
+    return [*command,"fixture"]
+
+
+def provider_context(temp, binary, env, installer, client):
+    """Check client startup and MCP discovery with a local Chat Completions test double."""
     auth = "local-" + secrets.token_hex(24)
     test = {"seen":0,"notice":False,"tools":0}
 
@@ -200,40 +256,27 @@ def opencode_context(temp, binary, env, installer):
             self.end_headers()
             self.wfile.write(content)
 
-    installer.plan(["opencode"],hooks=True).apply()
+    target="opencode" if client=="opencode2" else client
+    installer.plan([target],hooks=True).apply()
     env["PUENTE_HOME"] = installer.env["PUENTE_HOME"]
-    path = temp/".config/opencode/opencode.json"
-    cfg = json.loads(path.read_bytes())
+    work=temp/"work"
+    work.mkdir()
     with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
         thread = threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
-        cfg["enabled_providers"] = ["puentetest"]
-        cfg["provider"] = {"puentetest":{"name":"Puente test","npm":"@ai-sdk/openai-compatible",
-            "options":{"baseURL":"http://127.0.0.1:"+str(server.server_port)+"/v1","apiKey":auth},
-            "models":{"fixture":{"name":"fixture"}}}}
-        path.write_text(json.dumps(cfg),encoding="utf-8")
         try:
-            import time
-            for index in range(2):
-                start = time.monotonic()
-                test.update({"seen":0,"notice":False,"tools":0})
-                proc = subprocess.run([binary,"run","--print-logs","--model","puentetest/fixture","--format","json","fixture"],
-                    cwd=temp,env=env,input="",text=True,encoding="utf-8",errors="replace",
-                    capture_output=True,timeout=180)
-                print("  OpenCode run",index+1,round(time.monotonic()-start,2),"s",test)
-                for line in proc.stderr.splitlines():
-                    if re.search(r"\+\d{4,}ms|background dependency install failed",line):
-                        cleaned = re.sub(r"(local-[0-9a-f]{48}|p_[\w-]{32})","[redacted]",line)
-                        print("   Startup detail",cleaned[:180])
-                if not (test["notice"] and test["tools"]>=8):
-                    break
+            endpoint="http://127.0.0.1:"+str(server.server_port)+"/v1"
+            command=fixture_command(client,temp,binary,env,endpoint,auth)
+            proc = subprocess.run(command,cwd=work,env=env,input="",text=True,encoding="utf-8",errors="replace",
+                                  capture_output=True,timeout=180)
         finally:
             server.shutdown()
             thread.join(3)
-    print("  OpenCode context",proc.returncode,test)
-    if not (test["notice"] and test["tools"]>=8):
+    print("  Client",client,proc.returncode,test)
+    notice_expected=client!="deepseek-harness"
+    if proc.returncode or test["tools"]!=8 or (notice_expected and not test["notice"]):
         problem = re.sub(r"(local-[0-9a-f]{48}|p_[\w-]{32})","[redacted]",proc.stderr+" "+proc.stdout)
-        print("  OpenCode logs for temporary fixture")
-        for line in problem.splitlines()[-25:]:
-            print("  ",line[:250])
-        raise AssertionError("OpenCode did not receive the configured hook or server tools")
+        for line in problem.splitlines()[-12:]:
+            print("  ",line[:210])
+        raise AssertionError("The host did not receive the expected tools or notice")
+    return True

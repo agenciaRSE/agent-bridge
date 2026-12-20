@@ -49,10 +49,16 @@ def number(value, field, minimum=1, maximum=MAX_NUMBER):
     return value
 
 
+def public(value):
+    check(not TOKEN.search(value),
+          "No compartas identificadores privados de Puente. Usa el @id público.")
+    return value
+
+
 def label(value, field="nombre"):
     name = unicodedata.normalize("NFC", string(value, field, 63).strip())
     check(NAME.fullmatch(name), f"{field} debe empezar por una letra, número o guion bajo.")
-    return name
+    return public(name)
 
 
 def scope(cwd=None, room=None):
@@ -60,7 +66,7 @@ def scope(cwd=None, room=None):
         check(cwd is None, "Usa un proyecto o una sala, no los dos.")
         name = unicodedata.normalize("NFC", string(room, "sala", 80))
         check(ROOM.fullmatch(name), "Usa letras, números, punto, guion o guion bajo para la sala.")
-        return "#" + name.casefold()
+        return "#" + public(name).casefold()
     path = Path.cwd() if cwd is None else Path(string(os.fspath(cwd), "carpeta", 4096))
     root = path.expanduser().resolve()
     check(root.is_dir(), "La carpeta del proyecto no existe.", "PROJECT")
@@ -83,7 +89,7 @@ def home_dir():
 
 def resource_key(raw):
     value = string(raw, "recurso", 512).strip().replace("\\", "/")
-    norm = posixpath.normpath(value)
+    norm = posixpath.normpath(public(value))
     check(norm not in (".", "..") and not norm.startswith(("../", "/"))
           and not re.match(r"^[A-Za-z]:", norm), "Usa una ruta relativa al proyecto o una etiqueta.")
     return norm.casefold() if os.name == "nt" else norm
@@ -280,8 +286,7 @@ class Mail:
         if isinstance(text, str):
             text = text.replace("\r\n", "\n")
         string(text, "mensaje", MAX_TEXT, multiline=True)
-        check(not re.search(r"(?<![\w-])p_[\w-]{32}(?![\w-])", text),
-              "No compartas identificadores privados de Puente. Usa el @id público.")
+        public(text)
         with self._transaction() as (db, now):
             me = self._me(db, now, handle)
             target = to if to is not None else ""
