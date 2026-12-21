@@ -259,11 +259,11 @@ class Mail:
             claims = db.execute("""SELECT resource,owner,expires FROM claims WHERE project=?
                 AND expires>? ORDER BY resource LIMIT 201""", (me["project"], now)).fetchall()
             peers = [self._public(p, now) for p in rows[:200]]
-            if any(p["client"]=="claude" for p in peers):
+            if peers:
                 from .idle import listeners
                 waiting = listeners(db, me["project"], now)
                 for p in peers:
-                    if p["client"]=="claude":
+                    if p["client"]=="claude" or p["id"] in waiting:
                         p["listening"] = p["id"] in waiting
             return {"id": me["id"], "name": me["name"], "project": me["project"],
                     "pending": self._counts(db, me["id"], now)["pending"],

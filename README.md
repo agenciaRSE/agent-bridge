@@ -135,6 +135,7 @@ If both windows show the same address or a command appears to forget the previou
 | Wait with a timeout | `puente inbox --timeout 20` | Returns when messages arrive or the timeout expires. |
 | Look up incoming messages | `puente inbox --history --after 42` | Includes acknowledged messages numbered above 42. |
 | Keep listening | `puente watch` | Shows pending and new messages until you press Ctrl+C. |
+| Wait for one new message | `puente wait` | Sleeps until a new unnotified message arrives, marks the session as `a la escucha`, prints only the `@id` and count, and exits. |
 | Acknowledge messages | `puente ack 42 43` | Marks the specified incoming messages as handled. |
 | Check a receipt | `puente receipt 42` | Lists who acknowledged your message and who is still pending. |
 | Reserve or renew | `puente claim src/a.ts src/b.ts --ttl 900` | Tries to reserve both paths for 15 minutes. |
@@ -284,7 +285,7 @@ The `agy` profile writes the `mcpServers.puente` entry in `~/.gemini/config/mcp_
 - `PreInvocation` reminds the agent of pending messages at the start of a turn (`invocationNum == 0`) and notifies once mid-turn when a newer message arrives.
 - `Stop` wakes the agent (`decision: "continue"`) if a fresh unnotified message arrives right before a normal turn end (`NO_TOOL_CALL`), without looping.
 
-In the shell, the CLI automatically detects `ANTIGRAVITY_CONVERSATION_ID`, so each Antigravity conversation keeps its own mailbox and shares it with its hooks and MCP handle. With `--rules`, coordination guidelines are loaded automatically from `~/.agents/AGENTS.md`. Start a new `agy` session after installing so Antigravity loads the updated MCP and hook files.
+In the shell, the CLI automatically detects `ANTIGRAVITY_CONVERSATION_ID`, so each Antigravity conversation keeps its own mailbox and shares it with its hooks and MCP handle. Because Antigravity hooks are synchronous and cannot sleep in the background after `Stop`, an `agy` session awaiting a peer's reply can run `puente wait` as a background command: it marks the session `a la escucha` (`"listening": true`) and exits immediately when new mail arrives, waking the Antigravity conversation reactively without exposing message bodies or handles. With `--rules`, coordination guidelines are loaded automatically from `~/.agents/AGENTS.md`. Start a new `agy` session after installing so Antigravity loads the updated MCP and hook files.
 
 ### Claude Code setup
 
@@ -1188,6 +1189,7 @@ Check the inbox explicitly in those cases. To suppress notifications temporarily
 - To check for updates now, call `inbox` without a timeout.
 - To wait for a reply during a turn, set a bounded timeout on `inbox`. The client must allow the tool to run for at least that long.
 - To keep a terminal tab listening, use `watch`. Its cursor lives only for that run. Restarting it may show unacknowledged messages again.
+- To wake a client that supports reactive background tasks (such as Antigravity `agy`) without blocking the prompt, run `puente wait` in the background. It watches SQLite for changes, reports `"listening": true` in `peers`, and exits as soon as a new unnotified message arrives (printing only the public `@id` and count).
 - To stop work and return later, keep a recoverable identity and give the sender your address. Once you've left, the sender must target that address directly.
 
 A tab running `watch` displays messages for its own mailbox. For an agent in an existing conversation to act on a reply, its client must continue the turn or check the tools again.
@@ -1763,6 +1765,7 @@ Si las dos ventanas comparten dirección o una operación parece olvidar la ante
 | Esperar un tiempo acotado | `puente inbox --timeout 20` | Termina cuando encuentra mensajes o se cumple la espera. |
 | Consultar el historial recibido | `puente inbox --history --after 42` | Incluye confirmados con número mayor que 42. |
 | Escuchar continuamente | `puente watch` | Muestra pendientes y novedades hasta Ctrl+C. |
+| Esperar un mensaje nuevo | `puente wait` | Espera en reposo hasta que llega un mensaje nuevo sin notificar, marca la sesión como `a la escucha`, imprime solo `@id` y contador, y termina. |
 | Confirmar | `puente ack 42 43` | Marca como atendidos esos mensajes recibidos. |
 | Ver los acuses de un envío | `puente receipt 42` | Indica quién lo confirmó y quién queda pendiente. |
 | Reservar o renovar | `puente claim src/a.ts src/b.ts --ttl 900` | Intenta reservar las dos rutas durante 15 minutos. |
@@ -1912,7 +1915,7 @@ El perfil `agy` escribe la entrada `mcpServers.puente` en `~/.gemini/config/mcp_
 - `PreInvocation` recuerda mensajes pendientes al iniciar cada turno (`invocationNum == 0`) y avisa una sola vez a mitad de turno cuando llega un mensaje nuevo.
 - `Stop` despierta al agente (`decision: "continue"`) si llega un mensaje nuevo sin notificar justo antes de cerrar un turno normal (`NO_TOOL_CALL`), sin entrar en bucle.
 
-Desde la terminal, la CLI detecta automáticamente `ANTIGRAVITY_CONVERSATION_ID`, de modo que cada conversación de Antigravity tiene su propio buzón compartido con sus hooks y su `handle` MCP. Con `--rules`, las pautas de coordinación se cargan desde `~/.agents/AGENTS.md`. Tras instalar, abre una sesión nueva de `agy` para cargar la configuración MCP y los hooks.
+Desde la terminal, la CLI detecta automáticamente `ANTIGRAVITY_CONVERSATION_ID`, de modo que cada conversación de Antigravity tiene su propio buzón compartido con sus hooks y su `handle` MCP. Como los hooks de Antigravity son síncronos y no pueden quedarse escuchando en segundo plano tras `Stop`, una sesión de `agy` que espere respuesta puede lanzar `puente wait` como tarea en segundo plano: marca la sesión `a la escucha` (`"listening": true`) y termina al instante en cuanto llega correo nuevo, despertando la conversación de forma reactiva sin exponer cuerpos ni handles. Con `--rules`, las pautas de coordinación se cargan desde `~/.agents/AGENTS.md`. Tras instalar, abre una sesión nueva de `agy` para cargar la configuración MCP y los hooks.
 
 ### Claude Code
 
@@ -2817,6 +2820,7 @@ En esos casos consulta la bandeja explícitamente. Para desactivar temporalmente
 - Para comprobar si hay novedades ahora, utiliza `inbox` sin tiempo de espera.
 - Para esperar una respuesta dentro del turno, indica un tiempo acotado en `inbox`. El cliente debe permitir que la herramienta tarde al menos ese tiempo.
 - Para mantener una pestaña abierta en una terminal, usa `watch`. Conserva el cursor solo durante esa ejecución. Si lo reinicias, puede volver a mostrar mensajes que no hayas confirmado.
+- Para despertar un cliente que admite tareas reactivas en segundo plano (como Antigravity `agy`) sin bloquear el prompt, lanza `puente wait` en segundo plano. Vigila cambios en SQLite, marca `"listening": true` en `peers` y termina en cuanto llega un mensaje nuevo sin notificar (imprimiendo solo `@id` y contador).
 - Para dejar de trabajar y recoger las respuestas después, conserva una identidad recuperable y facilita tu dirección al remitente. Si has cerrado la presencia, deberá enviarte el mensaje directamente a esa dirección.
 
 Una pestaña que ejecuta `watch` muestra los mensajes de su propio buzón. Para que un modelo ya abierto actúe sobre una respuesta hace falta que su cliente continúe el turno o vuelva a consultar las herramientas.

@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 import time
 
-from .mail import RETENTION, identity_key
+from .mail import RETENTION, identity_key, number
 
 
 # Finish before the host's own timeout. A new Stop renews the wait.
@@ -45,12 +45,21 @@ def _installed(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claude_idle'").fetchone()
 
 
+def _waiters_installed(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_waiters'").fetchone()
+
+
 def listeners(db, project, now):
-    if not _installed(db):
-        return set()
-    return {r[0] for r in db.execute("""SELECT s.id FROM sessions s JOIN claude_idle w
-            ON w.identity=s.identity WHERE s.client='claude' AND s.project=? AND s.closed=0
-            AND w.expires>?""", (project,now))}
+    found = set()
+    if _installed(db):
+        found.update(r[0] for r in db.execute("""SELECT s.id FROM sessions s JOIN claude_idle w
+                ON w.identity=s.identity WHERE s.client='claude' AND s.project=? AND s.closed=0
+                AND w.expires>?""", (project,now)))
+    if _waiters_installed(db):
+        found.update(r[0] for r in db.execute("""SELECT s.id FROM sessions s JOIN session_waiters w
+                ON w.session_id=s.id WHERE s.project=? AND s.closed=0
+                AND w.expires>?""", (project,now)))
+    return found
 
 
 def cancel(mail, native):
@@ -131,3 +140,72 @@ def wait_for_mail(mail, native, *, timeout=MAX_WAIT):
             with suppress(sqlite3.Error):
                 db.execute("DELETE FROM claude_idle WHERE identity=? AND lease=?", (identity,lease))
     return []
+
+
+def _pending_session(db, uid, now):
+    return db.execute("""SELECT count(*) AS n, coalesce(max(d.message),0) AS newest
+        FROM sessions s JOIN deliveries d ON s.id=d.recipient JOIN messages m ON m.id=d.message
+        WHERE s.id=? AND s.closed=0 AND d.confirmed IS NULL
+          AND d.message>s.notified AND m.created>?""", (uid, now-RETENTION)).fetchone()
+
+
+def _check_session(db, uid, lease, now, refresh):
+    def owns():
+        return db.execute("""SELECT 1 FROM session_waiters w JOIN sessions s ON s.id=w.session_id
+            WHERE w.session_id=? AND w.lease=? AND s.closed=0""", (uid, lease)).fetchone()
+    if not owns():
+        return (0, 0)
+    row = _pending_session(db, uid, now)
+    if not refresh and (not row or not row["n"]):
+        return None
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not owns():
+            return (0, 0)
+        if refresh:
+            db.execute("UPDATE session_waiters SET expires=? WHERE session_id=?", (now+2*HEARTBEAT, uid))
+            db.execute("UPDATE sessions SET seen=? WHERE id=? AND closed=0", (now, uid))
+        row = _pending_session(db, uid, now)
+        if not row or not row["n"]:
+            return None
+        db.execute("UPDATE sessions SET notified=? WHERE id=?", (row["newest"], uid))
+        return (row["n"], row["newest"])
+
+
+def wait_for_handle(mail, handle, *, timeout=MAX_WAIT):
+    """Wait until one new unnotified message arrives for a session handle, then exit."""
+    number(timeout, "timeout", 0, MAX_WAIT)
+    lease = secrets.token_hex(16)
+    with mail._transaction() as (db, now):
+        me = mail._me(db, now, handle, touch=True)
+        uid = me["id"]
+        db.execute("""CREATE TABLE IF NOT EXISTS session_waiters(
+                   session_id TEXT PRIMARY KEY, lease TEXT NOT NULL, expires INTEGER NOT NULL)""")
+        db.execute("DELETE FROM session_waiters WHERE expires<=?", (now-MAX_WAIT,))
+        db.execute("INSERT OR REPLACE INTO session_waiters VALUES(?,?,?)",
+                   (uid, lease, now+2*HEARTBEAT))
+    with parent_wait() as ended, closing(mail._open()) as db:
+        end, next_refresh, version = time.monotonic()+timeout, 0, None
+        try:
+            while True:
+                try:
+                    changed = db.execute("PRAGMA data_version").fetchone()[0]
+                    refresh = time.monotonic() >= next_refresh
+                    if refresh or changed != version:
+                        result = _check_session(db, uid, lease, int(mail.clock()), refresh)
+                        if result is not None:
+                            pending, newest = result
+                            return {"waited": True, "id": uid, "pending": pending, "newest": newest}
+                        version = changed
+                        if refresh:
+                            next_refresh = time.monotonic() + HEARTBEAT
+                except sqlite3.OperationalError as ex:
+                    if ex.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                        raise
+                remaining = end - time.monotonic()
+                if remaining <= 0 or ended(min(1, remaining)):
+                    break
+        finally:
+            with suppress(sqlite3.Error):
+                db.execute("DELETE FROM session_waiters WHERE session_id=? AND lease=?", (uid, lease))
+    return {"waited": True, "id": uid, "pending": 0, "newest": 0}

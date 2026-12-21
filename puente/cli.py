@@ -8,6 +8,7 @@ import sys
 
 from . import __version__
 from .identity import hook, local_identity
+from .idle import MAX_WAIT
 from .mail import Error, Mail, check, scope, UNSAFE
 
 
@@ -49,6 +50,8 @@ def parser():
         if action == "inbox":
             p.add_argument("--history",action="store_true",help="incluir los ya confirmados")
             p.add_argument("--timeout",type=int,default=0,help="esperar hasta 300 segundos")
+    wait = add("wait","esperar en reposo hasta que llegue un mensaje nuevo y salir")
+    wait.add_argument("--timeout",type=int,default=MAX_WAIT,help="espera máxima en segundos")
     add("ack","confirmar mensajes atendidos").add_argument("ids",type=int,nargs="+",metavar="ID")
     add("receipt","ver quién ha confirmado un envío").add_argument("id",type=int,metavar="ID")
     for action,desc in [("claim","reservar archivos o etiquetas"),("release","liberar reservas propias")]:
@@ -126,6 +129,13 @@ def present(data, machine=False):
                      "  ·  "+", ".join(data["resources"]))
     elif "changed" in data:
         lines.append(f"Confirmaciones nuevas: {data['changed']}")
+    elif "waited" in data:
+        if data["pending"]:
+            n = data["pending"]
+            unit = "mensaje nuevo" if n == 1 else "mensajes nuevos"
+            lines.append(f"Puente · {n} {unit} en {data['id']}. Consulta puente_inbox y confirma solo los atendidos.")
+        else:
+            lines.append(f"Sin mensajes nuevos en {data['id']}.")
     elif "closed" in data:
         lines.append(f"Sesión cerrada {data['closed']}.")
     if data.get("more"):
@@ -182,6 +192,9 @@ def command(args):
         return db.send(handle,text,to=target,reply_to=getattr(args,"reply_to",None),key=args.key)
     if action == "inbox":
         return db.inbox(handle,args.limit,args.after,args.history,args.timeout)
+    if action == "wait":
+        from .idle import wait_for_handle
+        return wait_for_handle(db,handle,timeout=args.timeout)
     if action == "watch":
         if not args.json:
             print("Escuchando. Ctrl+C para terminar.", flush=True)

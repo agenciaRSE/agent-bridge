@@ -170,3 +170,39 @@ class IdleTest(unittest.TestCase):
                      {"session_id":"other"}, {"event":"PostToolUse"}):
             with self.subTest(args=args):
                 self.assertEqual(self.result(self.hook(**args)), "")
+
+    def test_cli_wait_wakes_agy_session_marks_listening_and_omits_body(self):
+        agy = self.mail.connect(self.main, "agy", "native:conv-42")
+        sender = self.mail.connect(self.main, "claude", "native:sender-1")
+        agy_env = {**os.environ, "PUENTE_HOME": str(self.home), "ANTIGRAVITY_CONVERSATION_ID": "conv-42"}
+        agy_env.pop("CLAUDE_CODE_SESSION_ID", None)
+        proc = self.enterContext(subprocess.Popen(
+            [sys.executable, "-I", "-X", "utf8", str(ENTRY), "wait", "--timeout", "10"],
+            cwd=self.path, env=agy_env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+        ))
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and proc.poll() is None:
+            peers = self.mail.peers(sender["handle"])["peers"]
+            if any(p["id"] == agy["id"] and p.get("listening") for p in peers):
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("agy wait did not report listening=True")
+        self.mail.send(sender["handle"], "secreto-no-mostrar", to=agy["id"])
+        out, err = proc.communicate(timeout=6)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertIn(agy["id"], out)
+        self.assertIn("1 mensaje nuevo", out)
+        self.assertNotIn("secreto-no-mostrar", out + err)
+        self.assertNotIn("p_", out + err)
+        # Re-running wait without new messages must not replay the already-notified message.
+        again = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", str(ENTRY), "wait", "--timeout", "1", "--json"],
+            cwd=self.path, env=agy_env, capture_output=True, encoding="utf-8", timeout=6,
+        )
+        self.assertEqual(again.returncode, 0, again.stderr)
+        data = json.loads(again.stdout)
+        self.assertEqual(data["id"], agy["id"])
+        self.assertEqual(data["pending"], 0)
