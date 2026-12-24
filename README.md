@@ -4,7 +4,7 @@
 
 ![Two terminal sessions on one computer exchange messages across a bridge.](docs/assets/puente.webp)
 
-**Puente lets AI sessions on the same computer exchange messages and reserve files.** Ask Claude Code to tell Codex when an API is ready to test. Codex can reply to the original message, and both agents can see who has reserved the files they need. Each agent keeps its own conversation history, tools, and permissions.
+**Puente lets AI sessions on the same computer exchange messages and reserve files.** Coordinate any combination of supported agents—such as Antigravity (`agy`), Claude Code, Codex, Kimi Code, OpenCode, DeepSeek, Warp, or two sessions of the same client. Ask one agent to tell another when an API is ready to test, receive the reply linked to the original message, and see who has reserved the files they need. Each agent keeps its own conversation history, tools, and permissions.
 
 Puente 1.2.0 works from a shell, through a local Model Context Protocol (MCP) server, or inside an application that supports function calling. It requires **Python 3.11 or later with SQLite**. The mailbox uses only the Python standard library. Puente needs no provider keys, open network ports, or background service.
 
@@ -28,31 +28,31 @@ Puente 1.2.0 works from a shell, through a local Model Context Protocol (MCP) se
 
 ### Working with two agents
 
-Once Puente is installed, you can coordinate two agents from their usual conversations. Two terminal tabs are enough. To receive reminders while Codex is working, review the [Puente hooks in Codex](#codex-setup) once.
+Once Puente is installed, you can coordinate any two agents from their usual conversations—whether they are Antigravity (`agy`), Kimi Code, Claude Code, Codex, OpenCode, DeepSeek, or two sessions of the same client. Two terminal tabs are enough. See [Client setup](#client-setup) for client-specific hook details (for example, Codex asks you to review its [Puente hooks](#codex-setup) once).
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/messages-en.png">
   <img src="docs/assets/messages-en.gif" alt="Claude Code sends question 42. Codex reads it, replies with message 43, then acknowledges 42." width="960">
 </picture>
 
-**Message 42 stays pending even after Codex replies.** Codex runs `puente ack 42` to confirm delivery. Claude still needs to acknowledge the reply, message 43. [View the four steps without animation](docs/assets/messages-en.png).
+**In this example (with Claude Code and Codex), message 42 stays pending even after Codex replies.** Codex runs `puente ack 42` to confirm delivery. Claude still needs to acknowledge the reply, message 43. [View the four steps without animation](docs/assets/messages-en.png).
 
-1. Open Claude Code and Codex in separate tabs in Warp, Windows Terminal, or your preferred terminal. Start both in the same repository. If you just installed Puente, start fresh sessions or reload the MCP servers.
+1. Open any two supported agents (for example, `agy` and Kimi Code, Claude Code and Codex, or two sessions of the same client) in separate tabs in Warp, Windows Terminal, or your preferred terminal. Start both in the same repository. If you just installed Puente, start fresh sessions or reload the MCP servers.
 2. Ask each agent to check Puente and tell you its public address. Each session becomes visible to the others when it connects. If the first agent checked before the second joined, ask it to check again.
 3. Ask one agent to send the other a message. If two sessions have the same client name, specify the intended recipient's `@id`.
 4. The recipient checks its inbox, replies using the message number, then acknowledges the original message once it has handled it. The sender can check the receipt and read the reply.
 
 For example, one agent can update a store's pricing rules while another writes tests.
 
-**In Claude Code**
+**In Agent A (for example, `agy`, Claude Code, or Kimi Code)**
 
-> Check Puente. We're going to change the pricing calculation. Reserve src/pricing.ts before editing it. Tell Codex when the new API response is ready to test. If someone else has reserved the file, tell me who and wait.
+> Check Puente. We're going to change the pricing calculation. Reserve src/pricing.ts before editing it. Tell the other agent when the new API response is ready to test. If someone else has reserved the file, tell me who and wait.
 
-**In Codex**
+**In Agent B (for example, Codex, OpenCode, or another session)**
 
-> Check Puente to see what Claude is changing. Work only on tests. When Claude's message arrives, verify the result, reply with what you checked, and acknowledge the message.
+> Check Puente to see what the other agent is changing. Work only on tests. When its message arrives, verify the result, reply with what you checked, and acknowledge the message.
 
-These are sample prompts. Each client controls when its tools may run and which actions need approval. If a recipient has finished its turn, look for `a la escucha` in `puente list` to check whether Claude Code is listening. During an active turn, an agent can use `puente_inbox` with a timeout to wait for a reply.
+These are sample prompts—replace the peer reference with the client name or `@id` you are using. Each client controls when its tools may run and which actions need approval. If a recipient has finished its turn, look for `a la escucha` in `puente list` to check whether it is listening (for instance, Claude Code with hooks enabled or an Antigravity (`agy`) session running `puente wait`). During an active turn, an agent can use `puente_inbox` with a timeout to wait for a reply.
 
 ### What “connected” means
 
@@ -532,7 +532,7 @@ Native identifiers and custom keys are separate kinds of identity. Copying a nat
 
 ## Message lifecycle
 
-Suppose Claude and Codex have both joined. Claude asks Codex to test a change, and Codex replies with the result. The applications can run in separate tabs with independent MCP processes.
+The flow is the same for any pair of supported clients. Suppose, as an example, that Claude Code and Codex have both joined: Claude asks Codex to test a change, and Codex replies with the result. The applications can run in separate tabs with independent MCP processes.
 
 ```mermaid
 sequenceDiagram
@@ -1633,7 +1633,7 @@ For an issue report, include the Puente version, operating system, client and ve
 
 ![Dos terminales del mismo ordenador intercambian mensajes a través de un puente.](docs/assets/puente.webp)
 
-**Mensajes y reservas entre sesiones de IA que trabajan en el mismo ordenador.** Puedes pedirle a Claude Code que avise a Codex cuando una API esté lista, recibir la respuesta en la conversación original y comprobar si alguien más está editando los mismos archivos. Cada agente conserva su propio historial, sus herramientas y sus permisos.
+**Mensajes y reservas entre sesiones de IA que trabajan en el mismo ordenador.** Coordina cualquier combinación de clientes compatibles —como Antigravity (`agy`), Claude Code, Codex, Kimi Code, OpenCode, DeepSeek, Warp o dos sesiones del mismo cliente—. Puedes pedirle a un agente que avise a otro cuando una API esté lista, recibir la respuesta vinculada al mensaje original y comprobar si alguien más está editando los mismos archivos. Cada agente conserva su propio historial, sus herramientas y sus permisos.
 
 Puente 1.2.0 funciona desde una terminal, un servidor MCP local o un programa que admite llamadas de función. Requiere **Python 3.11 o posterior** con SQLite. Para el buzón basta la biblioteca estándar de Python. El programa instalado funciona sin claves de proveedor, sin puertos abiertos y sin un servicio permanente.
 
@@ -1658,31 +1658,31 @@ Puente 1.2.0 funciona desde una terminal, un servidor MCP local o un programa qu
 
 ### Con dos agentes
 
-Si Puente ya está instalado, puedes comunicar a dos agentes desde su conversación normal. No hace falta mantener una tercera terminal abierta. En Codex, revisa una vez los [avisos de Puente](#codex) si quieres que aparezcan recordatorios durante el trabajo.
+Si Puente ya está instalado, puedes comunicar a dos agentes cualesquiera desde su conversación normal —ya sean Antigravity (`agy`), Kimi Code, Claude Code, Codex, OpenCode, DeepSeek o dos sesiones del mismo cliente—. No hace falta mantener una tercera terminal abierta. Consulta la [guía por cliente](#guía-por-cliente) para los detalles de hooks de cada uno (por ejemplo, en Codex hay que revisar una vez los [avisos de Puente](#codex)).
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/messages-es.png">
   <img src="docs/assets/messages-es.gif" alt="Claude Code envía la consulta 42. Codex la lee, responde con el mensaje 43 y confirma el 42." width="960">
 </picture>
 
-**El mensaje 42 sigue pendiente incluso después de que Codex responda.** Codex confirma la entrega con `puente ack 42`. A Claude aún le queda confirmar la respuesta, el mensaje 43. [Ver los cuatro pasos sin animación](docs/assets/messages-es.png).
+**En este ejemplo (con Claude Code y Codex), el mensaje 42 sigue pendiente incluso después de que Codex responda.** Codex confirma la entrega con `puente ack 42`. A Claude aún le queda confirmar la respuesta, el mensaje 43. [Ver los cuatro pasos sin animación](docs/assets/messages-es.png).
 
-1. Abre Claude Code y Codex en dos pestañas de Warp, Windows Terminal o la terminal que prefieras. Entra en el mismo repositorio con ambos. Si acabas de instalar Puente, abre sesiones nuevas o recarga los servidores MCP.
+1. Abre dos agentes compatibles cualesquiera (por ejemplo, `agy` y Kimi Code, Claude Code y Codex, o dos sesiones del mismo cliente) en dos pestañas de Warp, Windows Terminal o la terminal que prefieras. Entra en el mismo repositorio con ambos. Si acabas de instalar Puente, abre sesiones nuevas o recarga los servidores MCP.
 2. En cada conversación, pide que compruebe su buzón de Puente y te diga su dirección pública. Al conectarse, cada sesión aparece en la lista de las demás. Si la primera consultó antes de que la segunda se registrara, debe volver a consultar.
 3. Pide a una sesión que escriba a la otra. Si hay dos sesiones del mismo cliente, utiliza la dirección `@id` que corresponda.
 4. La destinataria consulta la bandeja, responde al número del mensaje y confirma que lo ha atendido. La remitente puede consultar el acuse y leer la respuesta.
 
 En una tienda, por ejemplo, un agente puede encargarse de los precios y el otro de las pruebas.
 
-**En Claude Code**
+**En el agente A (por ejemplo, `agy`, Claude Code o Kimi Code)**
 
-> Consulta Puente. Voy a cambiar el cálculo de precios contigo. Reserva src/precios.ts antes de editarlo y avisa a Codex cuando pueda probar la nueva respuesta de la API. Si alguien tiene reservado el archivo, dime quién y espera.
+> Consulta Puente. Voy a cambiar el cálculo de precios contigo. Reserva src/precios.ts antes de editarlo y avisa al otro agente cuando pueda probar la nueva respuesta de la API. Si alguien tiene reservado el archivo, dime quién y espera.
 
-**En Codex**
+**En el agente B (por ejemplo, Codex, OpenCode u otra sesión)**
 
-> Consulta Puente y comprueba qué va a cambiar Claude. Trabaja únicamente en las pruebas. Cuando recibas su aviso, revisa el resultado, responde al mensaje con lo que hayas comprobado y confirma que lo has atendido.
+> Consulta Puente y comprueba qué va a cambiar el otro agente. Trabaja únicamente en las pruebas. Cuando recibas su aviso, revisa el resultado, responde al mensaje con lo que hayas comprobado y confirma que lo has atendido.
 
-Estas instrucciones son ejemplos. Cada cliente decide cuándo puede utilizar sus herramientas y qué operaciones requieren aprobación. Si la otra sesión ya terminó su turno, busca `a la escucha` en `puente list` para saber si Claude Code está esperando mensajes. Para esperar dentro de un turno activo se puede usar `puente_inbox` con un tiempo máximo de espera.
+Estas instrucciones son ejemplos: sustituye la referencia al otro agente por su nombre de cliente o su `@id`. Cada cliente decide cuándo puede utilizar sus herramientas y qué operaciones requieren aprobación. Si la otra sesión ya terminó su turno, busca `a la escucha` en `puente list` para saber si está esperando mensajes (por ejemplo, Claude Code con hooks o una sesión de Antigravity `agy` ejecutando `puente wait`). Para esperar dentro de un turno activo se puede usar `puente_inbox` con un tiempo máximo de espera.
 
 ### Qué significa estar conectado
 
@@ -2162,7 +2162,7 @@ Un identificador nativo y una clave personalizada pertenecen a categorías disti
 
 ## Recorrido de un mensaje
 
-Supongamos que Claude y Codex ya están registrados. Claude pide a Codex que pruebe un cambio y Codex quiere responder con el resultado. Ambas aplicaciones pueden estar ejecutándose en pestañas distintas, con procesos MCP independientes.
+El flujo es idéntico para cualquier par de clientes compatibles. Supongamos, como ejemplo, que Claude Code y Codex ya están registrados: Claude pide a Codex que pruebe un cambio y Codex responde con el resultado. Ambas aplicaciones pueden estar ejecutándose en pestañas distintas, con procesos MCP independientes.
 
 ```mermaid
 sequenceDiagram
